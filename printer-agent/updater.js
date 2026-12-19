@@ -7,14 +7,16 @@ console.log('==================================================');
 console.log('PRINTGO KIOSK - SECURE OTA UPDATER');
 console.log('==================================================');
 
-const BASE_URL = (process.env.BACKEND_URL || process.env.API_URL || 'https://printgo-ssoi.onrender.com').replace(/\/$/, '');
+const RAW_BASE_URL = process.env.BACKEND_URL || process.env.API_URL;
 const MACHINE_KEY = process.env.MACHINE_KEY;
-const VERSION_ENDPOINT = `${BASE_URL}/api/machines/agent-version`;
 
-if (!MACHINE_KEY) {
-  console.error('❌ MACHINE_KEY is required to query pinned agent version.');
+if (!RAW_BASE_URL || !MACHINE_KEY) {
+  console.error('❌ BACKEND_URL (or API_URL) and MACHINE_KEY are required for OTA updates.');
   process.exit(1);
 }
+
+const BASE_URL = RAW_BASE_URL.replace(/\/$/, '');
+const VERSION_ENDPOINT = `${BASE_URL}/api/machines/agent-version`;
 
 const REPO_DIR = path.resolve(__dirname, '..');
 const AGENT_DIR = __dirname;

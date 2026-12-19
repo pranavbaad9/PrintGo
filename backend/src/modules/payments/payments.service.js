@@ -3,6 +3,7 @@ const prisma = require('../../utils/prisma');
 const AppError = require('../../utils/AppError');
 const logger = require('../../utils/logger');
 const { isValidPaymentTransition, isValidJobTransition } = require('../../utils/stateMachine');
+const { getAllowedOrigins } = require('../../utils/origins');
 
 const CASHFREE_TIMEOUT_MS = 10000;
 
@@ -20,18 +21,8 @@ const getCashfreeConfig = () => {
 };
 
 const resolveSafeReturnUrl = (clientReturnUrl, sessionId, shortId) => {
-  const frontendBase = (process.env.FRONTEND_URL || 'https://print-go-steel.vercel.app').replace(/\/+$/, '');
-  const allowedOrigins = new Set([
-    'https://print-go-steel.vercel.app',
-    'https://printgo.vercel.app',
-    'http://localhost:5173',
-    'http://localhost:4173',
-    'http://localhost:5174',
-  ]);
-
-  try {
-    allowedOrigins.add(new URL(frontendBase).origin);
-  } catch {}
+  const frontendBase = (process.env.FRONTEND_URL || process.env.PUBLIC_APP_URL || 'https://print-go-steel.vercel.app').replace(/\/+$/, '');
+  const allowedOrigins = new Set(getAllowedOrigins());
 
   if (clientReturnUrl && typeof clientReturnUrl === 'string') {
     try {

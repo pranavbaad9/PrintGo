@@ -10,9 +10,39 @@ const getSigningSecret = () => {
   return secret;
 };
 
+const parseTrustedOrigins = () => {
+  const hosts = new Set(['localhost', '127.0.0.1']);
+  const originCandidates = [
+    process.env.BACKEND_URL,
+    process.env.PUBLIC_API_URL,
+    process.env.PUBLIC_APP_URL,
+    process.env.S3_PUBLIC_URL,
+    process.env.S3_ENDPOINT,
+  ].filter(Boolean);
+
+  for (const candidate of originCandidates) {
+    try { hosts.add(new URL(candidate).hostname); } catch {}
+  }
+
+  if (process.env.RENDER_EXTERNAL_HOSTNAME) {
+    hosts.add(process.env.RENDER_EXTERNAL_HOSTNAME);
+  }
+
+  if (process.env.TRUSTED_FILE_HOSTS) {
+    for (const raw of process.env.TRUSTED_FILE_HOSTS.split(',')) {
+      const trimmed = raw.trim();
+      if (!trimmed) continue;
+      try {
+        hosts.add(trimmed.includes('://') ? new URL(trimmed).hostname : trimmed.split(':')[0]);
+      } catch {}
+    }
+  }
+  return hosts;
+};
+
 /**
- * Validates that a file URL points only to this backend's /uploads/ path
- * or the configured S3 bucket host (prevents SSRF against internal IPs).
+ * Validates that a file URL points only to an allowed PrintGo upload endpoint
+ * or configured S3 / S3-compatible (R2/Spaces) object storage (prevents SSRF).
  */
 const isTrustedFileUrl = (fileUrl) => {
   if (!fileUrl || typeof fileUrl !== 'string') return false;
@@ -32,18 +62,30 @@ const isTrustedFileUrl = (fileUrl) => {
     return false;
   }
 
-  // Local / deployed backend /uploads/<filename>
+  const allowedHosts = parseTrustedOrigins();
+
+  // Backend /uploads/<filename> on configured hosts
   if (/^\/uploads\/[a-zA-Z0-9._-]+$/.test(parsed.pathname) && !parsed.pathname.includes('..')) {
-    const allowedHosts = new Set(['localhost', '127.0.0.1']);
-    if (process.env.BACKEND_URL) {
-      try { allowedHosts.add(new URL(process.env.BACKEND_URL).hostname); } catch {}
-    }
-    if (process.env.RENDER_EXTERNAL_HOSTNAME) {
-      allowedHosts.add(process.env.RENDER_EXTERNAL_HOSTNAME);
-    }
     if (allowedHosts.has(parsed.hostname) || parsed.hostname.endsWith('.onrender.com')) {
       return true;
     }
+  }
+
+  // Configured public CDN / R2 / S3 custom host (allows object keys directly under public bucket URL)
+  if (process.env.S3_PUBLIC_URL) {
+    try {
+      if (parsed.protocol === 'https:' && parsed.origin === new URL(process.env.S3_PUBLIC_URL).origin) {
+        return true;
+      }
+    } catch {}
+  }
+
+  if (process.env.S3_ENDPOINT) {
+    try {
+      if (parsed.origin === new URL(process.env.S3_ENDPOINT).origin) {
+        return true;
+      }
+    } catch {}
   }
 
   // Configured AWS S3 bucket URL

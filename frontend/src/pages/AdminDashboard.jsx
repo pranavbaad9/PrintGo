@@ -8,8 +8,7 @@ import { LivePrintQueue } from '../components/admin/LivePrintQueue';
 import { AuditHistory } from '../components/admin/AuditHistory';
 import { MachinesList } from '../components/admin/MachinesList';
 import { TelemetryDashboard } from '../components/admin/TelemetryDashboard';
-
-const API_URL = import.meta.env.VITE_API_URL || 'https://printgo-ssoi.onrender.com';
+import { API_URL } from '../config/api';
 
 const AdminDashboard = () => {
   const [isAuthenticated, setIsAuthenticated] = useState(false);

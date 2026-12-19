@@ -3,8 +3,13 @@ import axios from 'axios';
 
 const AuthContext = createContext();
 
+const API_BASE = (
+  import.meta.env.VITE_API_URL
+  || (import.meta.env.DEV ? 'http://localhost:5000' : (typeof window !== 'undefined' ? window.location.origin : ''))
+).replace(/\/+$/, '');
+
 export const api = axios.create({
-  baseURL: (import.meta.env.VITE_API_URL || 'https://printgo-ssoi.onrender.com') + '/api',
+  baseURL: `${API_BASE}/api`,
   withCredentials: true,
 });
 

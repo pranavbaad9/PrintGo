@@ -25,7 +25,7 @@ const sanitizeCustomRange = (customRange) => {
 
 /**
  * Prevents SSRF by ensuring downloaded print files originate only from the configured
- * PrintGo backend /uploads/ path or an HTTPS AWS S3 bucket.
+ * PrintGo backend /uploads/ path or trusted S3 / R2 / object storage domains.
  */
 const isTrustedDownloadUrl = (fileUrl, backendUrl = process.env.BACKEND_URL || 'http://localhost:5000') => {
   if (!fileUrl || typeof fileUrl !== 'string') return false;
@@ -44,9 +44,23 @@ const isTrustedDownloadUrl = (fileUrl, backendUrl = process.env.BACKEND_URL || '
       return true;
     }
 
-    if (parsed.protocol === 'https:' && parsed.hostname.endsWith('.amazonaws.com')) {
+    if (
+      parsed.protocol === 'https:'
+      && (parsed.hostname.endsWith('.amazonaws.com') || parsed.hostname.endsWith('.r2.cloudflarestorage.com'))
+    ) {
       return true;
     }
+
+    const extraUrls = [process.env.S3_PUBLIC_URL, ...(process.env.TRUSTED_FILE_HOSTS || '').split(',')]
+      .map((s) => (s || '').trim())
+      .filter(Boolean);
+    for (const candidate of extraUrls) {
+      try {
+        const host = candidate.includes('://') ? new URL(candidate).hostname : candidate.split(':')[0];
+        if (parsed.protocol === 'https:' && parsed.hostname === host) return true;
+      } catch {}
+    }
+
     return false;
   } catch {
     return false;

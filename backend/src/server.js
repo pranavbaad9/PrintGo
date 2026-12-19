@@ -21,9 +21,17 @@ if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
   process.exit(1);
 }
 
+const { createAdapter } = require('@socket.io/redis-adapter');
+const { connection, isRedisAvailable, closeRedis } = require('./services/redisClient');
+const { getAllowedOrigins } = require('./utils/origins');
+
 // Initialize Express App
 const app = express();
-app.set('trust proxy', 1);
+const trustProxyRaw = process.env.TRUST_PROXY;
+const trustProxy = trustProxyRaw !== undefined && trustProxyRaw !== ''
+  ? (Number.isNaN(Number(trustProxyRaw)) ? trustProxyRaw : Number(trustProxyRaw))
+  : 1;
+app.set('trust proxy', trustProxy);
 
 if (process.env.SENTRY_DSN) {
   Sentry.init({
@@ -34,22 +42,18 @@ if (process.env.SENTRY_DSN) {
   });
 }
 
-const { createAdapter } = require('@socket.io/redis-adapter');
-const { connection, isRedisAvailable, closeRedis } = require('./services/redisClient');
-
-const ALLOWED_ORIGINS = [
-  "https://print-go-steel.vercel.app",
-  "http://localhost:5173",
-  "http://localhost:4173",
-  "http://localhost:5174",
-  ...(process.env.FRONTEND_URL ? [process.env.FRONTEND_URL] : [])
-];
+const isOriginAllowed = (origin, callback) => {
+  if (!origin) return callback(null, true); // Native mobile/agent/server-to-server requests
+  const allowed = getAllowedOrigins();
+  if (allowed.includes(origin)) return callback(null, true);
+  return callback(new Error(`CORS origin denied: ${origin}`), false);
+};
 
 // Server & Socket.IO Setup
 const server = http.createServer(app);
 const io = new Server(server, {
   cors: {
-    origin: ALLOWED_ORIGINS,
+    origin: isOriginAllowed,
     methods: ["GET", "POST", "PUT"],
     credentials: true
   }
@@ -75,7 +79,7 @@ setupSockets(io);
 // Security & Middlewares
 app.use(helmet());
 app.use(cors({
-  origin: ALLOWED_ORIGINS,
+  origin: isOriginAllowed,
   methods: ["GET", "POST", "PUT", "DELETE"],
   credentials: true
 }));

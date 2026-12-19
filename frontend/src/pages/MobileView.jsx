@@ -9,8 +9,7 @@ import { StepIndicator } from '../components/mobile/StepIndicator';
 import { PDFDocument } from 'pdf-lib';
 import forge from 'node-forge';
 import { mergeFilesForPrint } from '../utils/duplexPdf';
-
-const API_URL = import.meta.env.VITE_API_URL || 'https://printgo-ssoi.onrender.com';
+import { API_URL } from '../config/api';
 
 const MobileView = () => {
   const { sessionId } = useParams();

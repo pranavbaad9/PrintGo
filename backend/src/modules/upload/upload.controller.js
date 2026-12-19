@@ -3,6 +3,7 @@ const path = require('path');
 const { Queue, QueueEvents } = require('bullmq');
 const { connection, isRedisAvailable } = require('../../services/redisClient');
 const { signFileToken } = require('../../utils/fileToken');
+const { resolveUploadedFileUrl } = require('../../utils/storage');
 const uploadService = require('./upload.service');
 
 let uploadQueue = null;
@@ -27,7 +28,7 @@ const handleUpload = async (req, res, next) => {
       throw new Error('No file uploaded.');
     }
 
-    const fileUrl = req.file.location || `${req.protocol}://${req.get('host')}/uploads/${req.file.filename}`;
+    const fileUrl = resolveUploadedFileUrl(req);
     const safeOriginalName = path.basename(req.file.originalname || 'document').slice(0, 255);
     const isEncrypted = req.body.isEncrypted === 'true';
     const claimedPages = Math.max(1, Math.min(5000, parseInt(req.body.claimedPages, 10) || 1));

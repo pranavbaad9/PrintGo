@@ -398,5 +398,38 @@ describe('Technical Hardening Security & Reliability Suite', () => {
         where: { id: { in: ['doc-orphan-1'] } },
       });
     });
+
+    it('resolves multi-domain CORS origins and custom S3/R2 file hosts without Render/Vercel lock-in', () => {
+      const { getAllowedOrigins } = require('../src/utils/origins');
+      const origCors = process.env.CORS_ORIGINS;
+      const origPublicApi = process.env.PUBLIC_API_URL;
+      const origS3Pub = process.env.S3_PUBLIC_URL;
+      const origTrustedHosts = process.env.TRUSTED_FILE_HOSTS;
+
+      process.env.CORS_ORIGINS = 'https://app.printgo.in, https://admin.printgo.in';
+      const origins = getAllowedOrigins();
+      expect(origins).toEqual(expect.arrayContaining(['https://app.printgo.in', 'https://admin.printgo.in']));
+      expect(origins).not.toContain('https://print-go-steel.vercel.app');
+
+      process.env.PUBLIC_API_URL = 'https://api.printgo.in';
+      process.env.S3_PUBLIC_URL = 'https://files.printgo.in';
+      process.env.TRUSTED_FILE_HOSTS = 'cdn.printgo.in';
+
+      expect(isTrustedFileUrl('https://api.printgo.in/uploads/job1.pdf')).toBe(true);
+      expect(isTrustedFileUrl('https://files.printgo.in/uploads/job1.pdf')).toBe(true);
+      expect(isTrustedFileUrl('https://cdn.printgo.in/uploads/job1.pdf')).toBe(true);
+      expect(isTrustedFileUrl('http://169.254.169.254/latest/meta-data')).toBe(false);
+
+      expect(storage.resolveUploadedFileUrl({
+        protocol: 'https',
+        get: () => 'internal:5000',
+        file: { filename: 'doc.pdf' },
+      })).toBe('https://api.printgo.in/uploads/doc.pdf');
+
+      if (origCors === undefined) delete process.env.CORS_ORIGINS; else process.env.CORS_ORIGINS = origCors;
+      if (origPublicApi === undefined) delete process.env.PUBLIC_API_URL; else process.env.PUBLIC_API_URL = origPublicApi;
+      if (origS3Pub === undefined) delete process.env.S3_PUBLIC_URL; else process.env.S3_PUBLIC_URL = origS3Pub;
+      if (origTrustedHosts === undefined) delete process.env.TRUSTED_FILE_HOSTS; else process.env.TRUSTED_FILE_HOSTS = origTrustedHosts;
+    });
   });
 });

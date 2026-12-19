@@ -7,8 +7,7 @@ import { Step2Connected } from '../components/kiosk/Step2Connected';
 import { Step3Settings } from '../components/kiosk/Step3Settings';
 import { Step4Payment } from '../components/kiosk/Step4Payment';
 import { Step5Status } from '../components/kiosk/Step5Status';
-
-const API_URL = import.meta.env.VITE_API_URL || 'https://printgo-ssoi.onrender.com';
+import { API_URL } from '../config/api';
 
 const KioskView = () => {
   const [sessionId, setSessionId] = useState('');

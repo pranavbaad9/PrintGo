@@ -193,15 +193,23 @@ describe('SpoolerMonitor', () => {
       sanitizeCustomRange,
     } = require('../src/security');
 
-    it('allows only configured backend /uploads or S3 HTTPS URLs and blocks SSRF targets', () => {
+    it('allows configured backend /uploads, R2/S3 HTTPS URLs, and S3_PUBLIC_URL while blocking SSRF targets', () => {
+      const origS3Pub = process.env.S3_PUBLIC_URL;
+      process.env.S3_PUBLIC_URL = 'https://files.printgo.in';
+
       expect(isTrustedDownloadUrl('/uploads/doc.pdf', 'https://api.printgo.in')).toBe(true);
       expect(isTrustedDownloadUrl('https://api.printgo.in/uploads/doc_1.pdf', 'https://api.printgo.in')).toBe(true);
       expect(isTrustedDownloadUrl('https://printgo-files.s3.ap-south-1.amazonaws.com/a.pdf', 'https://api.printgo.in')).toBe(true);
+      expect(isTrustedDownloadUrl('https://pub.r2.cloudflarestorage.com/uploads/a.pdf', 'https://api.printgo.in')).toBe(true);
+      expect(isTrustedDownloadUrl('https://files.printgo.in/uploads/a.pdf', 'https://api.printgo.in')).toBe(true);
 
       expect(isTrustedDownloadUrl('http://169.254.169.254/latest/meta-data', 'https://api.printgo.in')).toBe(false);
       expect(isTrustedDownloadUrl('file:///etc/passwd', 'https://api.printgo.in')).toBe(false);
       expect(isTrustedDownloadUrl('https://evil.example.com/uploads/doc.pdf', 'https://api.printgo.in')).toBe(false);
       expect(isTrustedDownloadUrl('/uploads/../secret.env', 'https://api.printgo.in')).toBe(false);
+
+      if (origS3Pub === undefined) delete process.env.S3_PUBLIC_URL;
+      else process.env.S3_PUBLIC_URL = origS3Pub;
     });
 
     it('strips spaces in custom ranges and rejects injection payloads', () => {
