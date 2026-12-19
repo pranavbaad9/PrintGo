@@ -14,18 +14,16 @@ const logger = require('./logger');
 //  PENDING_PAYMENT ──► WAITING ──► PRINTING ──► COMPLETED
 //       │                │            │
 //       ▼                ▼            ▼
-//    CANCELLED       CANCELLED     FAILED
-//                                    │
-//                                    ▼
-//                                CANCELLED
+//    CANCELLED       REFUNDED      FAILED ──► REFUNDED / CANCELLED
 //
 const PRINT_JOB_TRANSITIONS = {
   'PENDING_PAYMENT': ['WAITING', 'CANCELLED'],
-  'WAITING':         ['PRINTING', 'CANCELLED'],
-  'PRINTING':        ['COMPLETED', 'FAILED'],
+  'WAITING':         ['PRINTING', 'CANCELLED', 'REFUNDED'],
+  'PRINTING':        ['COMPLETED', 'FAILED', 'REFUNDED'],
   'COMPLETED':       [],  // Terminal state
-  'FAILED':          ['CANCELLED'],  // Can be cancelled for refund processing
+  'FAILED':          ['CANCELLED', 'REFUNDED'],  // Can be cancelled or refunded
   'CANCELLED':       [],  // Terminal state
+  'REFUNDED':        [],  // Terminal state
 };
 
 // ============================================================

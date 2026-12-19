@@ -31,16 +31,18 @@ const AdminDashboard = () => {
   const verifyToken = async () => {
     try {
       const res = await axios.get(`${API_URL}/api/auth/me`);
+      const role = res.data.user.role;
       setIsAuthenticated(true);
-      setUserRole(res.data.user.role);
-      
-      if (res.data.user.role === 'SUPERADMIN' || res.data.user.role === 'FRANCHISEE') {
+      setUserRole(role);
+
+      if (role === 'SUPERADMIN' || role === 'FRANCHISEE') {
         fetchJobs();
-        fetchMachines();
+        fetchMachines(role);
       }
     } catch (err) {
       setIsAuthenticated(false);
       localStorage.removeItem('adminToken');
+      delete axios.defaults.headers.common['Authorization'];
     }
   };
 
@@ -49,14 +51,15 @@ const AdminDashboard = () => {
     try {
       const response = await axios.post(`${API_URL}/api/auth/login`, { email, password });
       if (response.data.success) {
+        const role = response.data.user.role;
         localStorage.setItem('adminToken', response.data.token);
         axios.defaults.headers.common['Authorization'] = `Bearer ${response.data.token}`;
         setIsAuthenticated(true);
-        setUserRole(response.data.user.role);
-        
-        if (response.data.user.role === 'SUPERADMIN' || response.data.user.role === 'FRANCHISEE') {
+        setUserRole(role);
+
+        if (role === 'SUPERADMIN' || role === 'FRANCHISEE') {
           fetchJobs();
-          fetchMachines();
+          fetchMachines(role);
         }
       }
     } catch (err) {
@@ -71,12 +74,38 @@ const AdminDashboard = () => {
     } catch (err) { console.error('Failed to fetch jobs', err); }
   };
 
-  const fetchMachines = async () => {
+  const fetchMachines = async (role = userRole) => {
     try {
-      const endpoint = userRole === 'SUPERADMIN' ? '/api/machines' : '/api/machines/my-machines';
+      const endpoint = role === 'SUPERADMIN' ? '/api/machines' : '/api/machines/my-machines';
       const response = await axios.get(`${API_URL}${endpoint}`);
       if (response.data.success) setMachines(response.data.machines);
     } catch (err) { console.error('Failed to fetch machines', err); }
+  };
+
+  const handleExportCsv = async () => {
+    try {
+      const response = await axios.get(`${API_URL}/api/jobs/export/csv`, { responseType: 'blob' });
+      const blob = new Blob([response.data], { type: 'text/csv;charset=utf-8;' });
+      const url = window.URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.setAttribute('download', `printgo_jobs_${new Date().toISOString().slice(0, 10)}.csv`);
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      window.URL.revokeObjectURL(url);
+    } catch (err) {
+      console.error('Failed to export CSV', err);
+    }
+  };
+
+  const handleLogout = () => {
+    localStorage.removeItem('adminToken');
+    delete axios.defaults.headers.common['Authorization'];
+    setIsAuthenticated(false);
+    setUserRole(null);
+    setJobs([]);
+    setMachines([]);
   };
 
   const toggleMachineStatus = async (id, currentStatus) => {
@@ -133,8 +162,9 @@ const AdminDashboard = () => {
 
   const handleStatusChange = async (id, status) => {
     try { 
-      const job = jobs.find(j => j.id === id);
-      await axios.put(`${API_URL}/api/jobs/${job.shortId || id}/status`, { status }); 
+      const job = jobs.find(j => j.id === id || j.shortId === id);
+      const targetId = job?.shortId || id;
+      await axios.put(`${API_URL}/api/jobs/${targetId}/status`, { status }); 
       fetchJobs();
     }
     catch (err) { console.error('Failed to change status', err); }
@@ -159,13 +189,13 @@ const AdminDashboard = () => {
           )}
         </div>
         <div className="flex gap-2">
-          <button className="btn" onClick={fetchJobs}>
+          <button className="btn" onClick={() => { fetchJobs(); fetchMachines(); }}>
             <RefreshCw size={16} /> Refresh
           </button>
-          <button className="btn" style={{ background: 'var(--success-50)', color: 'var(--success-600)' }}>
+          <button className="btn" onClick={handleExportCsv} style={{ background: 'var(--success-50)', color: 'var(--success-600)' }}>
             <Download size={16} /> Export CSV
           </button>
-          <button className="btn" style={{ background: 'var(--error-50)', color: 'var(--error-600)' }} onClick={() => { localStorage.removeItem('adminToken'); setIsAuthenticated(false); }}>
+          <button className="btn" style={{ background: 'var(--error-50)', color: 'var(--error-600)' }} onClick={handleLogout}>
             Logout
           </button>
         </div>

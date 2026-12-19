@@ -74,6 +74,7 @@ const setupSockets = (io) => {
               fileUrl: job.document ? job.document.filename : '', 
               originalName: job.document ? job.document.originalName : '',
               pagesToPrint: job.pagesToPrint,
+              blankPages: job.blankPages || 0,
               settings: {
                 color: job.color,
                 duplex: job.duplex,
@@ -151,9 +152,18 @@ const setupSockets = (io) => {
       io.to(sessionId).emit('kiosk_settings_updated', { settingsData, price });
     });
 
-    socket.on('track_job', (jobId) => {
-      if (jobId && typeof jobId === 'string') {
-        socket.join(`job_${jobId}`);
+    socket.on('track_job', async (jobId) => {
+      if (!jobId || typeof jobId !== 'string' || socket.userType !== 'session') return;
+      try {
+        const job = await prisma.printJob.findUnique({ where: { shortId: jobId } });
+        if (!job) return;
+        if (socket.machineId ? job.machineId === socket.machineId : job.machineId === null) {
+          socket.join(`job_${jobId}`);
+        } else {
+          logger.warn(`Socket ${socket.id} denied track_job access for ${jobId}`);
+        }
+      } catch (err) {
+        logger.error('Error validating track_job ownership:', err);
       }
     });
 
@@ -267,8 +277,12 @@ const setupSockets = (io) => {
         // P3-002: Automated Refund on Print Failure
         if (failedJob.paymentId) {
           logger.info(`Initiating automated refund for FAILED job ${jobId}...`);
-          const paymentsService = require('./modules/payments/payments.service');
-          await paymentsService.refundPayment(failedJob.shortId);
+          try {
+            const paymentsService = require('./modules/payments/payments.service');
+            await paymentsService.refundPayment(failedJob.shortId);
+          } catch (refundErr) {
+            logger.error(`Automated refund failed for ${jobId}:`, refundErr);
+          }
         }
       } catch (err) {
         logger.error(`Failed to process physical error for job ${jobId}:`, err);

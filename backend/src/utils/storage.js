@@ -27,15 +27,25 @@ if (useS3) {
   logger.info('Storage Service initialized with Local Disk (AWS_S3_BUCKET not set)');
 }
 
-const getSafeExtension = (mimetype) => {
+const getSafeExtension = (mimetype, originalname = '') => {
   const map = {
     'application/pdf': '.pdf',
+    'application/msword': '.doc',
     'application/vnd.openxmlformats-officedocument.wordprocessingml.document': '.docx',
+    'application/vnd.ms-powerpoint': '.ppt',
     'application/vnd.openxmlformats-officedocument.presentationml.presentation': '.pptx',
+    'application/vnd.ms-excel': '.xls',
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet': '.xlsx',
+    'text/plain': '.txt',
     'image/jpeg': '.jpg',
-    'image/png': '.png'
+    'image/jpg': '.jpg',
+    'image/png': '.png',
+    'application/octet-stream': '.bin',
   };
-  return map[mimetype] || '.bin';
+  if (map[mimetype]) return map[mimetype];
+  const ext = path.extname(originalname || '').toLowerCase();
+  const allowedExts = ['.pdf', '.doc', '.docx', '.ppt', '.pptx', '.xls', '.xlsx', '.txt', '.jpg', '.jpeg', '.png', '.bin'];
+  return allowedExts.includes(ext) ? ext : '.bin';
 };
 
 const getStorage = () => {
@@ -47,7 +57,7 @@ const getStorage = () => {
         cb(null, { fieldName: file.fieldname });
       },
       key: function (req, file, cb) {
-        const ext = getSafeExtension(file.mimetype);
+        const ext = getSafeExtension(file.mimetype, file.originalname);
         cb(null, `uploads/${uuidv4()}${ext}`);
       }
     });
@@ -61,7 +71,7 @@ const getStorage = () => {
         cb(null, uploadDir);
       },
       filename: function (req, file, cb) {
-        const ext = getSafeExtension(file.mimetype);
+        const ext = getSafeExtension(file.mimetype, file.originalname);
         cb(null, `${uuidv4()}${ext}`);
       }
     });

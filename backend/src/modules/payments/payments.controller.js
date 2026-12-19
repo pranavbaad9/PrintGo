@@ -4,20 +4,39 @@ const prisma = require('../../utils/prisma');
 const logger = require('../../utils/logger');
 const { startPrintingProcess } = require('../../services/queueService');
 
+const MAX_WEBHOOK_AGE_MS = 5 * 60 * 1000; // 5-minute anti-replay window
+
+const hasJobAccess = (req, job) => {
+  if (req.user) {
+    if (req.user.role === 'SUPERADMIN') return true;
+    return Boolean(job.machine && job.machine.companyId === req.user.companyId);
+  }
+  if (req.session) {
+    if (req.session.machineId) {
+      return job.machineId === req.session.machineId;
+    }
+    return job.machineId === null;
+  }
+  return false;
+};
+
 const createCashfreeOrder = async (req, res, next) => {
   try {
     const { id } = req.params; // jobId (shortId)
     const sessionId = req.session?.sessionId || req.body?.sessionId;
     const returnUrl = req.body?.returnUrl;
-    
-    // IDOR protection: verify the session owns this job
-    if (req.session) {
-      const job = await prisma.printJob.findUnique({ where: { shortId: id } });
-      if (job && job.machineId && req.session.machineId && job.machineId !== req.session.machineId) {
-        return res.status(403).json({ success: false, error: 'Access denied' });
-      }
+
+    const job = await prisma.printJob.findUnique({
+      where: { shortId: id },
+      include: { machine: true },
+    });
+    if (!job) {
+      return res.status(404).json({ success: false, error: 'Job not found' });
     }
-    
+    if (!hasJobAccess(req, job)) {
+      return res.status(403).json({ success: false, error: 'Access denied' });
+    }
+
     const orderDetails = await paymentsService.createOrder(id, { sessionId, returnUrl });
     res.json({ success: true, ...orderDetails });
   } catch (error) {
@@ -28,17 +47,17 @@ const createCashfreeOrder = async (req, res, next) => {
 const verifyPayment = async (req, res, next) => {
   try {
     const { id } = req.params; // jobId (shortId) or gatewayOrderId
-    
-    let job = await prisma.printJob.findUnique({ 
+
+    let job = await prisma.printJob.findUnique({
       where: { shortId: id },
-      include: { payment: true }
+      include: { payment: true, machine: true }
     });
-    
-    // If not found by shortId, check if client passed the Cashfree gatewayOrderId (e.g. order_...)
+
+    // If not found by shortId, check if client passed the Cashfree gatewayOrderId
     if (!job) {
       const payment = await prisma.payment.findUnique({
         where: { gatewayOrderId: id },
-        include: { printJobs: true }
+        include: { printJobs: { include: { machine: true } } }
       });
       if (payment && payment.printJobs && payment.printJobs.length > 0) {
         job = payment.printJobs[0];
@@ -46,20 +65,25 @@ const verifyPayment = async (req, res, next) => {
       }
     }
 
-    if (!job) throw new Error('Job not found');
-    
+    if (!job) {
+      return res.status(404).json({ success: false, error: 'Job not found' });
+    }
+
+    if (!hasJobAccess(req, job)) {
+      return res.status(403).json({ success: false, error: 'Access denied: You do not own this print job' });
+    }
+
     if (job.status !== 'PENDING_PAYMENT') {
       return res.json({ success: true, job });
     }
-    
+
     if (!job.payment || !job.payment.gatewayOrderId) {
-       throw new Error('No payment initiated');
+      return res.status(400).json({ success: false, error: 'No payment initiated' });
     }
 
     const { updatedJob } = await paymentsService.verifyPayment(job.payment.gatewayOrderId);
-    
+
     if (updatedJob) {
-      // Trigger printing if status moved to WAITING
       if (updatedJob.status === 'WAITING') {
         if (startPrintingProcess) {
           startPrintingProcess(updatedJob.shortId, req.app.get('io'));
@@ -74,22 +98,36 @@ const verifyPayment = async (req, res, next) => {
   }
 };
 
-const cashfreeWebhook = async (req, res, next) => {
+const cashfreeWebhook = async (req, res) => {
   try {
     const signature = req.headers['x-webhook-signature'];
     const timestamp = req.headers['x-webhook-timestamp'];
-    
+
     if (!signature || !timestamp) {
       logger.warn('Webhook received without signature or timestamp headers');
       return res.status(401).send('Missing signature headers');
     }
 
+    // Anti-replay timestamp validation (Cashfree sends epoch ms or s)
+    const rawTs = Number(timestamp);
+    if (!Number.isFinite(rawTs)) {
+      logger.warn('Webhook received with malformed timestamp');
+      return res.status(401).send('Invalid timestamp');
+    }
+    const tsMs = rawTs < 1e12 ? rawTs * 1000 : rawTs;
+    if (Math.abs(Date.now() - tsMs) > MAX_WEBHOOK_AGE_MS) {
+      logger.warn(`Webhook rejected due to expired timestamp (${timestamp})`);
+      return res.status(401).send('Expired webhook timestamp');
+    }
+
     const expectedSignature = crypto
       .createHmac('sha256', process.env.CASHFREE_SECRET_KEY)
-      .update(timestamp + req.rawBody)
+      .update(timestamp + (req.rawBody || ''))
       .digest('base64');
-      
-    if (signature !== expectedSignature) {
+
+    const providedBuf = Buffer.from(String(signature), 'utf8');
+    const expectedBuf = Buffer.from(expectedSignature, 'utf8');
+    if (providedBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(providedBuf, expectedBuf)) {
       logger.warn('Webhook signature mismatch — possible replay or tampering');
       return res.status(401).send('Invalid signature');
     }
@@ -98,9 +136,12 @@ const cashfreeWebhook = async (req, res, next) => {
     logger.info(`Cashfree webhook received: type=${event.type}`);
 
     if (event.type === 'PAYMENT_SUCCESS_WEBHOOK') {
-      const orderId = event.data.order.order_id;
-      
-      // Idempotency check: if payment is already marked SUCCESS, skip entirely
+      const orderId = event.data?.order?.order_id;
+      if (!orderId) {
+        return res.status(400).send('Missing order_id');
+      }
+
+      // Idempotency check
       const payment = await prisma.payment.findUnique({ where: { gatewayOrderId: orderId } });
       if (payment && payment.status === 'SUCCESS') {
         logger.info(`Webhook idempotency: payment ${orderId} already processed, skipping`);
@@ -108,26 +149,19 @@ const cashfreeWebhook = async (req, res, next) => {
       }
 
       const { updatedJob, wasJustUpdated } = await paymentsService.verifyPayment(orderId);
-      
+
       if (updatedJob) {
         logger.info(`Payment verified for job ${updatedJob.shortId}, wasJustUpdated: ${wasJustUpdated}`);
-        
-        // Emit status change is now handled universally by Prisma $extends
-        
-        // ⚡ THIS IS THE SINGLE SOURCE OF TRUTH FOR TRIGGERING PRINTING
-        // Only trigger if we were the thread that actually updated the state
         if (startPrintingProcess && wasJustUpdated) {
           logger.info(`Triggering print queue for job ${updatedJob.shortId}`);
           startPrintingProcess(updatedJob.shortId, req.app.get('io'));
         }
       }
     }
-    
+
     res.status(200).send('OK');
   } catch (error) {
     logger.error('Webhook processing error:', { error: error.message });
-    // Always return 200 to Cashfree to prevent retries for application errors
-    // (retries would cause duplicate processing risk)
     res.status(200).send('Error logged');
   }
 };
@@ -136,13 +170,15 @@ const refundOrder = async (req, res, next) => {
   try {
     const { id } = req.params; // jobId
     const updatedJob = await paymentsService.refundPayment(id, req.user);
-    
+
     const io = req.app.get('io');
-    if (updatedJob.machineId) {
-      io.to(`machine_${updatedJob.machineId}`).emit('job_status_changed', updatedJob);
+    if (io) {
+      if (updatedJob.machineId) {
+        io.to(`machine_${updatedJob.machineId}`).emit('job_status_changed', updatedJob);
+      }
+      io.to('admins').emit('job_status_changed', updatedJob);
     }
-    io.to('admins').emit('job_status_changed', updatedJob);
-    
+
     res.json({ success: true, job: updatedJob });
   } catch (error) {
     next(error);

@@ -9,7 +9,6 @@ async function seed() {
         data: {
           name: 'Main Shop Printer',
           location: 'Front Desk',
-          type: 'KIOSK',
           machineKey: key,
           status: 'ACTIVE',
         }

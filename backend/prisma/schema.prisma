@@ -225,6 +225,7 @@ model PrintJob {
   duplex        String        @default("single") // single, double
   copies        Int           @default(1)
   pagesToPrint  Int           @default(1)
+  blankPages    Int           @default(0)
   pageRangeType String        @default("all") // all, custom
   customRange   String?
   

@@ -127,5 +127,68 @@ describe('SpoolerMonitor', () => {
       jest.advanceTimersByTime(2000);
       expect(mockSocket.emit).toHaveBeenCalledWith('print_physical_error', { jobId, error: 'Spooler Timeout' });
     });
+
+    it('should reject command injection characters in printerName and jobId', () => {
+      expect(() => new SpoolerMonitor({
+        execFile: mockExecFile,
+        printerName: 'HP_Laser; rm -rf /'
+      })).toThrow('Invalid printer name');
+
+      expect(() => monitor.startPollingJob('job123; whoami', 'temp.pdf', mockSocket)).toThrow('Invalid jobId format');
+    });
+
+    it('should detect Linux CUPS Paper Jam during polling and cancel queued job', () => {
+      jest.resetModules();
+      jest.doMock('os', () => ({
+        ...jest.requireActual('os'),
+        platform: () => 'linux',
+      }));
+      const LinuxSpoolerMonitor = require('../src/spooler');
+      const linuxMonitor = new LinuxSpoolerMonitor({
+        execFile: mockExecFile,
+        printerName: 'HP_LaserJet_Pi'
+      });
+
+      mockExecFile.mockImplementation((cmd, args, callback) => {
+        if (cmd === 'lpstat' && args[0] === '-o') {
+          callback(null, 'HP_LaserJet_Pi-42  pi  12345  jobcups1');
+        } else if (cmd === 'lpstat' && args[0] === '-p') {
+          callback(null, 'printer HP_LaserJet_Pi is idle. Paper jam detected');
+        } else if (cmd === 'cancel' && typeof callback === 'function') {
+          callback(null, '');
+        }
+      });
+
+      linuxMonitor.startPollingJob('jobcups1', 'temp.pdf', mockSocket);
+      // 5s triggers the CUPS printer health check inside active queue polling
+      jest.advanceTimersByTime(5000);
+
+      expect(mockSocket.emit).toHaveBeenCalledWith('print_physical_error', { jobId: 'jobcups1', error: 'Paper Jam' });
+      expect(mockExecFile).toHaveBeenCalledWith('cancel', ['HP_LaserJet_Pi'], expect.any(Function));
+    });
+  });
+
+  describe('Security Helpers (SSRF & Range Sanitization)', () => {
+    const {
+      isTrustedDownloadUrl,
+      sanitizeCustomRange,
+    } = require('../src/security');
+
+    it('allows only configured backend /uploads or S3 HTTPS URLs and blocks SSRF targets', () => {
+      expect(isTrustedDownloadUrl('/uploads/doc.pdf', 'https://api.printgo.in')).toBe(true);
+      expect(isTrustedDownloadUrl('https://api.printgo.in/uploads/doc_1.pdf', 'https://api.printgo.in')).toBe(true);
+      expect(isTrustedDownloadUrl('https://printgo-files.s3.ap-south-1.amazonaws.com/a.pdf', 'https://api.printgo.in')).toBe(true);
+
+      expect(isTrustedDownloadUrl('http://169.254.169.254/latest/meta-data', 'https://api.printgo.in')).toBe(false);
+      expect(isTrustedDownloadUrl('file:///etc/passwd', 'https://api.printgo.in')).toBe(false);
+      expect(isTrustedDownloadUrl('https://evil.example.com/uploads/doc.pdf', 'https://api.printgo.in')).toBe(false);
+      expect(isTrustedDownloadUrl('/uploads/../secret.env', 'https://api.printgo.in')).toBe(false);
+    });
+
+    it('strips spaces in custom ranges and rejects injection payloads', () => {
+      expect(sanitizeCustomRange('1-3, 5, 8 - 10')).toBe('1-3,5,8-10');
+      expect(sanitizeCustomRange('1-3; whoami')).toBe('');
+      expect(sanitizeCustomRange('abc')).toBe('');
+    });
   });
 });

@@ -3,27 +3,26 @@ const { connection } = require('./redisClient');
 const uploadService = require('../modules/upload/upload.service');
 
 const initUploadWorker = () => {
-  if (!process.env.REDIS_HOST) {
-    console.warn("No Redis configured, upload background worker disabled.");
+  if (!connection || process.env.NODE_ENV === 'test') {
     return null;
   }
 
-  const worker = new Worker('uploadQueue', async (job) => {
-    const { fileUrl, mimetype } = job.data;
-    try {
-      const pages = await uploadService.getPageCount(fileUrl, mimetype);
-      return pages;
-    } catch (error) {
-      console.error(`Upload worker failed for job ${job.id}:`, error);
-      throw error;
-    }
-  }, { connection, concurrency: 5 });
+  try {
+    const worker = new Worker('uploadQueue', async (job) => {
+      const { fileUrl, mimetype } = job.data;
+      return await uploadService.getPageCount(fileUrl, mimetype);
+    }, { connection, concurrency: 5 });
 
-  worker.on('failed', (job, err) => {
-    console.error(`Upload Job ${job.id} failed with error ${err.message}`);
-  });
+    worker.on('failed', (job, err) => {
+      console.error(`Upload Job ${job?.id} failed with error ${err.message}`);
+    });
+    worker.on('error', () => {});
 
-  return worker;
+    return worker;
+  } catch (err) {
+    console.warn('Upload worker disabled:', err.message);
+    return null;
+  }
 };
 
 module.exports = { initUploadWorker };

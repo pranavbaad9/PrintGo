@@ -23,30 +23,37 @@ const sessionSchema = z.object({
 const createJobSchema = z.object({
   body: z.object({
     file: z.object({
-      originalName: z.string(),
-      filename: z.string(),
-      mimetype: z.string(),
-      size: z.number().int().positive(),
-      pages: z.number().int().positive().optional(),
-    }),
+      originalName: z.string().min(1).max(255),
+      filename: z.string().min(1).max(2048),
+      mimetype: z.string().min(1).max(200),
+      size: z.number().int().positive().max(50 * 1024 * 1024),
+      pages: z.number().int().positive().max(5000).optional(),
+      blankPages: z.number().int().min(0).max(500).optional(),
+      isEncrypted: z.boolean().optional(),
+      fileToken: z.string().min(1).optional(),
+    }).strip(),
     settings: z.object({
       color: z.enum(['bw', 'color']).default('bw'),
       duplex: z.enum(['single', 'double']).default('single'),
       copies: z.number().int().min(1).max(100).default(1),
       pageRangeType: z.enum(['all', 'custom']).default('all'),
-      customRange: z.string().nullable().optional(),
-      pagesToPrint: z.number().int().min(1).default(1),
+      customRange: z.preprocess(
+        (val) => (typeof val === 'string' ? val.replace(/\s+/g, '') : val),
+        z.string().max(200).nullable().optional()
+      ),
+      pagesToPrint: z.number().int().min(1).max(5000).default(1),
     }).refine(data => {
       if (data.pageRangeType === 'custom') {
-        return !!data.customRange && /^[0-9,-]+$/.test(data.customRange);
+        return !!data.customRange && /^[0-9]+(-[0-9]+)?(,[0-9]+(-[0-9]+)?)*$/.test(data.customRange);
       }
       return true;
     }, {
-      message: "Invalid custom range format",
+      message: "Invalid custom range format (expected e.g. 1-3, 5)",
       path: ["customRange"],
     }),
-    encryptedKey: z.string().nullable().optional(),
-    iv: z.string().nullable().optional(),
+    blankPages: z.number().int().min(0).max(500).optional(),
+    encryptedKey: z.string().max(4096).nullable().optional(),
+    iv: z.string().max(128).nullable().optional(),
   }).strict(),
   query: z.any(),
   params: z.any(),
@@ -54,11 +61,11 @@ const createJobSchema = z.object({
 
 const updateJobStatusSchema = z.object({
   body: z.object({
-    status: z.enum(['PENDING_PAYMENT', 'WAITING', 'PRINTING', 'COMPLETED', 'FAILED', 'CANCELLED']),
+    status: z.enum(['PENDING_PAYMENT', 'WAITING', 'PRINTING', 'COMPLETED', 'FAILED', 'CANCELLED', 'REFUNDED']),
   }).strip(),
   query: z.any(),
   params: z.object({
-    id: z.string(),
+    id: z.string().min(1).max(64),
   }).strip(),
 });
 
@@ -90,10 +97,15 @@ const updateMachineSchema = z.object({
 const createCompanySchema = z.object({
   body: z.object({
     name: z.string().min(1),
-    contactPerson: z.string().min(1),
-    email: z.string().email(),
-    phone: z.string().min(1),
-  }).strip(),
+    contactPerson: z.string().min(1).optional(),
+    email: z.string().email().optional(),
+    contactEmail: z.string().email().optional(),
+    phone: z.string().min(1).optional(),
+    contactPhone: z.string().min(1).optional(),
+  }).strip().refine(d => Boolean(d.email || d.contactEmail), {
+    message: 'Company email is required',
+    path: ['contactEmail'],
+  }),
   query: z.any(),
   params: z.any(),
 });

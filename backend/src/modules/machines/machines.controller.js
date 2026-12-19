@@ -1,3 +1,4 @@
+const prisma = require('../../utils/prisma');
 const machinesService = require('./machines.service');
 
 const getMachines = async (req, res, next) => {
@@ -55,8 +56,6 @@ const getAgentVersion = async (req, res, next) => {
 
 const getPublicKey = async (req, res, next) => {
   try {
-    const { PrismaClient } = require('@prisma/client');
-    const prisma = new PrismaClient();
     const machine = await prisma.machine.findUnique({
       where: { id: req.params.id },
       select: { publicKey: true }

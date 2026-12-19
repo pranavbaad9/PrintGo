@@ -6,10 +6,11 @@ import { Badge } from '../ui/Badge';
 export const AuditHistory = ({ jobs }) => {
   const [searchQuery, setSearchQuery] = useState('');
 
-  const filteredJobs = jobs.filter(j =>
-    (j.shortId || j.id).toLowerCase().includes(searchQuery.toLowerCase()) ||
-    (j.originalName && j.originalName.toLowerCase().includes(searchQuery.toLowerCase()))
-  );
+  const filteredJobs = jobs.filter(j => {
+    const docName = j.document?.originalName || j.originalName || '';
+    const q = searchQuery.toLowerCase();
+    return (j.shortId || j.id).toLowerCase().includes(q) || docName.toLowerCase().includes(q);
+  });
 
   return (
     <Card glass>
@@ -36,19 +37,22 @@ export const AuditHistory = ({ jobs }) => {
         {filteredJobs.length === 0 ? (
           <p className="text-muted text-sm text-center" style={{ padding: '2rem' }}>No records found</p>
         ) : (
-          filteredJobs.map(job => (
-            <div key={job.id} className="job-row">
-              <div>
-                <p className="font-semibold text-sm flex items-center gap-2">
-                  #{job.shortId || job.id} <span className="text-xs text-muted font-medium">₹{job.cost || 0}</span>
-                </p>
-                <p className="text-xs text-muted truncate" style={{ maxWidth: 180 }} title={job.originalName}>{job.originalName}</p>
+          filteredJobs.map(job => {
+            const docName = job.document?.originalName || job.originalName || 'Document';
+            return (
+              <div key={job.id} className="job-row">
+                <div>
+                  <p className="font-semibold text-sm flex items-center gap-2">
+                    #{job.shortId || job.id} <span className="text-xs text-muted font-medium">₹{job.cost || 0}</span>
+                  </p>
+                  <p className="text-xs text-muted truncate" style={{ maxWidth: 180 }} title={docName}>{docName}</p>
+                </div>
+                <div className="flex items-center gap-2">
+                  <Badge status={job.status} />
+                </div>
               </div>
-              <div className="flex items-center gap-2">
-                <Badge status={job.status} />
-              </div>
-            </div>
-          ))
+            );
+          })
         )}
       </div>
     </Card>

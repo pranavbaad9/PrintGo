@@ -26,24 +26,28 @@ const KioskView = () => {
   const authHeaders = () => sessionToken ? { Authorization: `Bearer ${sessionToken}` } : {};
 
   useEffect(() => {
+    let isMounted = true;
     let newSocket = null;
+    let retryTimer = null;
 
     // Create a server-side session (P0-006: server generates session code)
     const acquireSession = async () => {
+      if (!isMounted) return;
       try {
         const res = await axios.post(`${API_URL}/api/auth/session/create`, {});
+        if (!isMounted) return;
         if (res.data.success) {
           const token = res.data.sessionToken;
           const code = res.data.sessionCode;
           setSessionId(code);
           setSessionToken(token);
 
-          newSocket = io(API_URL, { 
+          newSocket = io(API_URL, {
             transports: ['websocket'],
             auth: { token }
           });
           setSocket(newSocket);
-          
+
           newSocket.on('connect', () => {
             setIsConnected(true);
             newSocket.emit('join_session', code);
@@ -54,16 +58,16 @@ const KioskView = () => {
           newSocket.on('kiosk_user_connected', () => setStep(prev => prev < 2 ? 2 : prev));
           newSocket.on('kiosk_file_uploaded', (data) => { setFileData(data); setStep(3); });
           newSocket.on('kiosk_settings_updated', ({ settingsData: s, price: p }) => { setSettingsData(s); setPrice(p); });
-          newSocket.on('kiosk_payment_initiated', ({ price: p, jobId: j }) => { 
-            setPrice(p); 
-            setJobId(j); 
-            setStep(4); 
+          newSocket.on('kiosk_payment_initiated', ({ price: p, jobId: j }) => {
+            setPrice(p);
+            setJobId(j);
+            setStep(4);
             newSocket.emit('track_job', j);
           });
-          newSocket.on('kiosk_payment_success', ({ jobId: j } = {}) => { 
-            if (j) setJobId(j); 
-            setStep(5); 
-            setJobStatus(prev => prev === 'PRINTING' || prev === 'COMPLETED' ? prev : 'WAITING'); 
+          newSocket.on('kiosk_payment_success', ({ jobId: j } = {}) => {
+            if (j) setJobId(j);
+            setStep(5);
+            setJobStatus(prev => prev === 'PRINTING' || prev === 'COMPLETED' ? prev : 'WAITING');
           });
           newSocket.on('job_status_changed', (job) => {
             setJobId((cur) => {
@@ -76,15 +80,18 @@ const KioskView = () => {
             });
           });
         }
-      } catch (err) { 
-        console.error('Failed to acquire kiosk session. Server might be waking up. Retrying in 5s...', err); 
-        // Auto-retry to handle Render cold starts gracefully
-        setTimeout(acquireSession, 5000);
+      } catch (err) {
+        console.error('Failed to acquire kiosk session. Server might be waking up. Retrying in 5s...', err);
+        if (isMounted) {
+          retryTimer = setTimeout(acquireSession, 5000);
+        }
       }
     };
     acquireSession();
 
     return () => {
+      isMounted = false;
+      if (retryTimer) clearTimeout(retryTimer);
       if (newSocket) newSocket.close();
     };
   }, []);
@@ -93,7 +100,7 @@ const KioskView = () => {
 
   // Active poller for Step 4 (Waiting for Payment) and Step 5 (Print Progress)
   useEffect(() => {
-    if (!jobId) return;
+    if (!jobId || !sessionToken) return;
 
     if (step === 4) {
       // Actively poll payment verification so Kiosk never hangs if mobile disconnects
@@ -126,9 +133,9 @@ const KioskView = () => {
       const interval = setInterval(fetchJob, 2000);
       return () => clearInterval(interval);
     }
-  }, [step, jobId]);
+  }, [step, jobId, sessionToken]);
 
-  const mobileUrl = `${window.location.protocol}//${window.location.host}/m/${sessionId}`;
+  const mobileUrl = sessionId ? `${window.location.protocol}//${window.location.host}/m/${sessionId}` : '';
 
   const formatEta = (seconds) => {
     if (!seconds) return 'calculating...';
@@ -138,7 +145,14 @@ const KioskView = () => {
 
   const renderContent = () => {
     switch (step) {
-      case 1: return <Step1Scan mobileUrl={mobileUrl} />;
+      case 1:
+        return sessionId ? (
+          <Step1Scan mobileUrl={mobileUrl} />
+        ) : (
+          <div className="text-center animate-fade-in py-12">
+            <p className="text-lg font-semibold text-muted">Connecting kiosk session...</p>
+          </div>
+        );
       case 2: return <Step2Connected />;
       case 3: return <Step3Settings fileData={fileData} settingsData={settingsData} price={price} />;
       case 4: return <Step4Payment price={price} jobId={jobId} />;

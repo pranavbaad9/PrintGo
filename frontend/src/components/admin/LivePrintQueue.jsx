@@ -20,20 +20,23 @@ export const LivePrintQueue = ({ queue, onStatusChange }) => (
       </div>
     ) : (
       <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem' }}>
-        {queue.map(job => (
-          <div key={job.id} className="job-row">
-            <div>
-              <p className="font-semibold text-sm">#{job.shortId || job.id} — {job.originalName}</p>
-              <p className="text-xs text-muted">{job.copies || 1} copies · {job.color === 'color' ? 'Color' : 'B&W'}</p>
+        {queue.map(job => {
+          const docName = job.document?.originalName || job.originalName || 'Document';
+          return (
+            <div key={job.id} className="job-row">
+              <div>
+                <p className="font-semibold text-sm">#{job.shortId || job.id} — {docName}</p>
+                <p className="text-xs text-muted">{job.copies || 1} copies · {job.color === 'color' ? 'Color' : 'B&W'}</p>
+              </div>
+              <div className="flex items-center gap-2">
+                <Badge status={job.status} />
+                <button onClick={() => onStatusChange(job.shortId || job.id, 'CANCELLED')} title="Cancel" className="btn" style={{ padding: '4px' }}>
+                  <XCircle size={18} style={{ color: 'var(--error-500)' }} />
+                </button>
+              </div>
             </div>
-            <div className="flex items-center gap-2">
-              <Badge status={job.status} />
-              <button onClick={() => onStatusChange(job.id, 'CANCELLED')} title="Cancel" className="btn" style={{ padding: '4px' }}>
-                <XCircle size={18} style={{ color: 'var(--error-500)' }} />
-              </button>
-            </div>
-          </div>
-        ))}
+          );
+        })}
       </div>
     )}
   </Card>

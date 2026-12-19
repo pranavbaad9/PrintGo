@@ -26,25 +26,30 @@ const RATES = {
 const parseCustomPageRange = (rangeStr, totalPages) => {
   if (!rangeStr || !rangeStr.trim()) return totalPages;
 
-  let count = 0;
+  const selectedPages = new Set();
   for (const part of rangeStr.split(',')) {
     const trimmed = part.trim();
+    if (!trimmed) continue;
+
     if (trimmed.includes('-')) {
       const [startStr, endStr] = trimmed.split('-');
       const start = parseInt(startStr.trim(), 10);
       const end = parseInt(endStr.trim(), 10);
-      if (!isNaN(start) && !isNaN(end) && start <= end && start > 0) {
-        count += Math.min(end, totalPages) - start + 1;
+      if (!isNaN(start) && !isNaN(end) && start > 0 && start <= totalPages && start <= end) {
+        const clampedEnd = Math.min(end, totalPages);
+        for (let p = start; p <= clampedEnd; p++) {
+          selectedPages.add(p);
+        }
       }
     } else {
       const num = parseInt(trimmed, 10);
       if (!isNaN(num) && num > 0 && num <= totalPages) {
-        count += 1;
+        selectedPages.add(num);
       }
     }
   }
 
-  return count > 0 ? count : totalPages;
+  return selectedPages.size > 0 ? selectedPages.size : totalPages;
 };
 
 /**

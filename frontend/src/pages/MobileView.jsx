@@ -8,6 +8,7 @@ import { Button } from '../components/ui/Button';
 import { StepIndicator } from '../components/mobile/StepIndicator';
 import { PDFDocument } from 'pdf-lib';
 import forge from 'node-forge';
+import { mergeFilesForPrint } from '../utils/duplexPdf';
 
 const API_URL = import.meta.env.VITE_API_URL || 'https://printgo-ssoi.onrender.com';
 
@@ -25,6 +26,7 @@ const MobileView = () => {
   const [error, setError] = useState('');
   const [price, setPrice] = useState(0);
   const [sessionToken, setSessionToken] = useState(null);
+  const [rawFiles, setRawFiles] = useState([]);
   
   // E2E Encryption State
   const [publicKey, setPublicKey] = useState(null);
@@ -71,21 +73,34 @@ const MobileView = () => {
   // Universal verification function
   const verifyPaymentStatus = async (targetJobId, activeToken = sessionToken, activeSocket = socket) => {
     const idToVerify = targetJobId || jobId;
-    if (!idToVerify) return false;
+    if (!idToVerify || !activeToken) return false;
     try {
-      const headers = activeToken ? { Authorization: `Bearer ${activeToken}` } : {};
+      const headers = { Authorization: `Bearer ${activeToken}` };
       const verifyRes = await axios.get(`${API_URL}/api/payments/verify/${idToVerify}`, { headers });
-      if (verifyRes.data.success && verifyRes.data.job && verifyRes.data.job.status !== 'PENDING_PAYMENT') {
-        if (activeSocket && sessionId) {
-          activeSocket.emit('payment_success', { sessionId, jobId: idToVerify });
+      const job = verifyRes.data?.job;
+      if (verifyRes.data?.success && job && job.status !== 'PENDING_PAYMENT') {
+        if (['WAITING', 'PRINTING', 'COMPLETED'].includes(job.status)) {
+          if (activeSocket && sessionId) {
+            activeSocket.emit('payment_success', { sessionId, jobId: idToVerify });
+          }
+          setIsVerifyingPayment(false);
+          setStep(4);
+          try {
+            sessionStorage.removeItem('printgo_pending_job');
+            window.history.replaceState({}, document.title, window.location.pathname);
+          } catch (e) {}
+          return true;
         }
-        setIsVerifyingPayment(false);
-        setStep(4);
-        try {
-          sessionStorage.removeItem('printgo_pending_job');
-          window.history.replaceState({}, document.title, window.location.pathname);
-        } catch (e) {}
-        return true;
+
+        if (['FAILED', 'CANCELLED', 'REFUNDED'].includes(job.status)) {
+          setIsVerifyingPayment(false);
+          showError(`Payment ${job.status.toLowerCase()}. Please retry payment or scan a new QR code.`);
+          try {
+            sessionStorage.removeItem('printgo_pending_job');
+            window.history.replaceState({}, document.title, window.location.pathname);
+          } catch (e) {}
+          return true;
+        }
       }
     } catch (err) {
       console.error('Verify payment error:', err);
@@ -94,43 +109,46 @@ const MobileView = () => {
   };
 
   useEffect(() => {
+    let isMounted = true;
     let newSocket = null;
+    let redirectPoller = null;
 
     // Join an existing server-side session (P0-006)
     const acquireSession = async () => {
       try {
         const res = await axios.post(`${API_URL}/api/auth/session/join`, { sessionCode: sessionId });
+        if (!isMounted) return;
         if (res.data.success) {
           const token = res.data.sessionToken;
           setSessionToken(token);
 
-          newSocket = io(API_URL, { 
+          newSocket = io(API_URL, {
             transports: ['websocket'],
             auth: { token }
           });
           setSocket(newSocket);
-          
+
           newSocket.on('connect', () => {
             setIsConnected(true);
             newSocket.emit('join_session', sessionId);
             newSocket.emit('mobile_connected', sessionId);
           });
-          
+
           // Fetch the Kiosk's public key for E2E Encryption
           if (res.data.machineId) {
             axios.get(`${API_URL}/api/machines/${res.data.machineId}/public-key`)
               .then(pkRes => {
-                if (pkRes.data.success) setPublicKey(pkRes.data.publicKey);
+                if (isMounted && pkRes.data.success) setPublicKey(pkRes.data.publicKey);
               })
               .catch(err => console.error('Failed to fetch Kiosk public key:', err));
           }
           newSocket.on('disconnect', () => setIsConnected(false));
           newSocket.on('connect_error', () => setIsConnected(false));
 
-          newSocket.on('kiosk_payment_success', ({ jobId: j }) => { 
-            if (j) setJobId(j); 
+          newSocket.on('kiosk_payment_success', ({ jobId: j }) => {
+            if (j) setJobId(j);
             setIsVerifyingPayment(false);
-            setStep(4); 
+            setStep(4);
           });
           newSocket.on('session_cancelled', () => {
             showError('Session cancelled by the kiosk. Please scan a new QR code.');
@@ -140,6 +158,9 @@ const MobileView = () => {
             if (['WAITING', 'PRINTING', 'COMPLETED'].includes(job.status)) {
               setIsVerifyingPayment(false);
               setStep(4);
+            } else if (['FAILED', 'CANCELLED', 'REFUNDED'].includes(job.status)) {
+              setIsVerifyingPayment(false);
+              showError(`Job ${job.status.toLowerCase()}. Please check kiosk status.`);
             }
           });
 
@@ -150,12 +171,13 @@ const MobileView = () => {
             setIsVerifyingPayment(true);
             setStep(3);
             let attempts = 0;
-            const poller = setInterval(async () => {
+            redirectPoller = setInterval(async () => {
               attempts++;
               const done = await verifyPaymentStatus(pendingJob, token, newSocket);
               if (done || attempts >= 15) {
-                clearInterval(poller);
-                if (!done) setIsVerifyingPayment(false);
+                clearInterval(redirectPoller);
+                redirectPoller = null;
+                if (!done && isMounted) setIsVerifyingPayment(false);
               }
             }, 2000);
           }
@@ -163,46 +185,57 @@ const MobileView = () => {
       } catch (err) {
         console.error('Failed to join session:', err);
         const errorMsg = err.response?.data?.error || 'Failed to initialize session. Please reload.';
-        showError(errorMsg);
+        if (isMounted) showError(errorMsg);
       }
     };
     acquireSession();
 
     return () => {
+      isMounted = false;
+      if (redirectPoller) clearInterval(redirectPoller);
       if (newSocket) newSocket.close();
     };
   }, [sessionId]);
 
   useEffect(() => {
     let interval;
-    if (step === 3 && jobId) {
+    if (step === 3 && jobId && sessionToken) {
       interval = setInterval(async () => {
-        await verifyPaymentStatus(jobId);
+        const done = await verifyPaymentStatus(jobId, sessionToken, socket);
+        if (done) clearInterval(interval);
       }, 2500);
     }
-    return () => clearInterval(interval);
+    return () => {
+      if (interval) clearInterval(interval);
+    };
   }, [step, jobId, sessionToken, socket]);
 
   useEffect(() => {
     if (!fileData) return;
 
     const calculateCustomPages = (rangeStr, totalPages) => {
-      if (!rangeStr.trim()) return totalPages;
-      let count = 0;
+      if (!rangeStr || !rangeStr.trim()) return totalPages;
+      const selectedPages = new Set();
       for (const part of rangeStr.split(',')) {
-        if (part.includes('-')) {
-          const [start, end] = part.split('-').map(n => parseInt(n.trim()));
-          if (!isNaN(start) && !isNaN(end) && start <= end && start > 0)
-            count += Math.min(end, totalPages) - start + 1;
+        const trimmed = part.trim();
+        if (!trimmed) continue;
+        if (trimmed.includes('-')) {
+          const [startStr, endStr] = trimmed.split('-');
+          const start = parseInt(startStr.trim(), 10);
+          const end = parseInt(endStr.trim(), 10);
+          if (!isNaN(start) && !isNaN(end) && start > 0 && start <= totalPages && start <= end) {
+            const clampedEnd = Math.min(end, totalPages);
+            for (let p = start; p <= clampedEnd; p++) selectedPages.add(p);
+          }
         } else {
-          const num = parseInt(part.trim());
-          if (!isNaN(num) && num > 0 && num <= totalPages) count += 1;
+          const num = parseInt(trimmed, 10);
+          if (!isNaN(num) && num > 0 && num <= totalPages) selectedPages.add(num);
         }
       }
-      return count > 0 ? count : totalPages;
+      return selectedPages.size > 0 ? selectedPages.size : totalPages;
     };
 
-    const totalPages = fileData.pages || 1;
+    const totalPages = fileData.billablePages || fileData.pages || 1;
     const pagesToPrint = settings.pageRangeType === 'custom'
       ? calculateCustomPages(settings.customRange, totalPages)
       : totalPages;
@@ -224,114 +257,162 @@ const MobileView = () => {
       socket.emit('settings_updated', { sessionId, settingsData: { ...settings, pagesToPrint }, price: calc });
   }, [settings.color, settings.duplex, settings.copies, settings.pageRangeType, settings.customRange, fileData, socket]);
 
+  const encryptBufferForKiosk = async (plainBytes, pemPublicKey) => {
+    const rawKey = window.crypto.getRandomValues(new Uint8Array(32));
+    const rawIv = window.crypto.getRandomValues(new Uint8Array(12));
+
+    const cryptoKey = await window.crypto.subtle.importKey(
+      'raw', rawKey, { name: 'AES-GCM' }, false, ['encrypt']
+    );
+
+    const encryptedBuffer = await window.crypto.subtle.encrypt(
+      { name: 'AES-GCM', iv: rawIv },
+      cryptoKey,
+      plainBytes
+    );
+
+    const forgePublicKey = forge.pki.publicKeyFromPem(pemPublicKey);
+    const rawKeyStr = Array.from(rawKey).map(b => String.fromCharCode(b)).join('');
+    const rawIvStr = Array.from(rawIv).map(b => String.fromCharCode(b)).join('');
+
+    const encryptedRawKey = forgePublicKey.encrypt(
+      rawKeyStr,
+      'RSA-OAEP',
+      { md: forge.md.sha256.create(), mgf1: { md: forge.md.sha256.create() } }
+    );
+
+    return {
+      encryptedBlob: new Blob([encryptedBuffer], { type: 'application/octet-stream' }),
+      encryptedKeyB64: forge.util.encode64(encryptedRawKey),
+      ivB64: forge.util.encode64(rawIvStr),
+    };
+  };
+
+  const uploadPreparedPayload = async ({ blob, filename, isEncrypted, claimedPages, blankPages = 0 }) => {
+    const formData = new FormData();
+    formData.append('file', blob, filename);
+    formData.append('isEncrypted', String(isEncrypted));
+    formData.append('claimedPages', String(claimedPages));
+    formData.append('blankPages', String(blankPages));
+
+    const response = await axios.post(`${API_URL}/api/upload`, formData, {
+      headers: { 'Content-Type': 'multipart/form-data', ...authHeaders() }
+    });
+
+    if (!response.data?.success) {
+      throw new Error('Upload failed.');
+    }
+
+    const uploaded = {
+      ...response.data.file,
+      originalName: filename,
+      billablePages: claimedPages,
+      blankPages: response.data.file.blankPages ?? blankPages,
+    };
+    if (isEncrypted) {
+      uploaded.pages = claimedPages;
+    }
+    return uploaded;
+  };
+
+  const isSupportedImageFile = (file) => {
+    const lower = file.name.toLowerCase();
+    return ['image/png', 'image/jpeg', 'image/jpg'].includes(file.type)
+      || lower.endsWith('.png') || lower.endsWith('.jpg') || lower.endsWith('.jpeg');
+  };
+
+  const isPdfFile = (file) => file.type === 'application/pdf' || file.name.toLowerCase().endsWith('.pdf');
+
   const handleFileUpload = async (e) => {
-    const files = Array.from(e.target.files);
-    if (!files || files.length === 0) return;
-    
-    // Check total size
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+
     const totalSize = files.reduce((acc, file) => acc + file.size, 0);
     if (totalSize > 50 * 1024 * 1024) {
       showError('Total file size exceeds 50MB limit.');
+      e.target.value = '';
       return;
     }
 
     setUploading(true);
-    
+    setEncryptedKey(null);
+    setIv(null);
+
     try {
       let payloadToUpload = files[0];
       let claimedPages = 1;
+      let blankPages = 0;
       let isEncrypted = false;
-      let finalFileName = files.length > 1 ? `Merged_${files.length}_Files.pdf` : files[0].name;
+      const finalFileName = files.length > 1 ? `Merged_${files.length}_Files.pdf` : files[0].name;
 
-      // If multiple files, OR if E2E encryption is active, we normalize everything into a single PDF
-      if (files.length > 1 || (publicKey && (files[0].type === 'application/pdf' || files[0].type.startsWith('image/')))) {
-        console.log('Processing files and generating merged PDF...');
-        const mergedPdf = await PDFDocument.create();
-
-        for (const file of files) {
-          const arrayBuffer = await file.arrayBuffer();
-          if (file.type === 'application/pdf') {
-            const pdf = await PDFDocument.load(arrayBuffer);
-            const copiedPages = await mergedPdf.copyPages(pdf, pdf.getPageIndices());
-            copiedPages.forEach((page) => mergedPdf.addPage(page));
-          } else if (file.type.startsWith('image/')) {
-            let image;
-            if (file.type === 'image/png') {
-              image = await mergedPdf.embedPng(arrayBuffer);
-            } else {
-              image = await mergedPdf.embedJpg(arrayBuffer);
-            }
-            // Add a page matching the image dimensions
-            const page = mergedPdf.addPage([image.width, image.height]);
-            page.drawImage(image, { x: 0, y: 0, width: image.width, height: image.height });
-          } else if (files.length > 1) {
-             throw new Error(`Cannot merge ${file.name}. Only PDFs and Images can be merged together.`);
-          }
+      if (files.length > 1) {
+        const allMergeable = files.every(f => isPdfFile(f) || isSupportedImageFile(f));
+        if (!allMergeable) {
+          throw new Error('Only PDFs, PNGs, and JPGs can be merged together.');
         }
 
-        const mergedPdfBytes = await mergedPdf.save();
-        claimedPages = mergedPdf.getPageCount();
-        console.log(`Merged document has ${claimedPages} pages.`);
-        
-        // Update payload to the new merged PDF
-        payloadToUpload = new Blob([mergedPdfBytes], { type: 'application/pdf' });
-        if (files.length > 1) finalFileName = `Merged_${files.length}_Files.pdf`;
+        const merged = await mergeFilesForPrint(files, settings.duplex === 'double');
+        const billable = merged.documentPageCounts.reduce((a, b) => a + b, 0);
+        claimedPages = billable;
+        blankPages = merged.layout.blankPagesInserted;
+        payloadToUpload = new Blob([merged.mergedPdfBytes], { type: 'application/pdf' });
+        setRawFiles(files);
 
-        // E2E Encryption Flow
         if (publicKey) {
-          console.log('Initiating true E2E Encryption...');
-          const rawKey = window.crypto.getRandomValues(new Uint8Array(32)); 
-          const rawIv = window.crypto.getRandomValues(new Uint8Array(12)); 
-          
-          const cryptoKey = await window.crypto.subtle.importKey(
-            'raw', rawKey, { name: 'AES-GCM' }, false, ['encrypt']
-          );
-          
-          const encryptedBuffer = await window.crypto.subtle.encrypt(
-            { name: 'AES-GCM', iv: rawIv },
-            cryptoKey,
-            mergedPdfBytes
-          );
-          
-          payloadToUpload = new Blob([encryptedBuffer], { type: 'application/octet-stream' });
-          
-          const forgePublicKey = forge.pki.publicKeyFromPem(publicKey);
-          const rawKeyStr = Array.from(rawKey).map(b => String.fromCharCode(b)).join('');
-          const rawIvStr = Array.from(rawIv).map(b => String.fromCharCode(b)).join('');
-          
-          const encryptedRawKey = forgePublicKey.encrypt(
-            rawKeyStr, 
-            'RSA-OAEP', 
-            { md: forge.md.sha256.create(), mgf1: { md: forge.md.sha256.create() } }
-          );
-          
-          setEncryptedKey(forge.util.encode64(encryptedRawKey));
-          setIv(forge.util.encode64(rawIvStr));
+          const enc = await encryptBufferForKiosk(merged.mergedPdfBytes, publicKey);
+          payloadToUpload = enc.encryptedBlob;
+          setEncryptedKey(enc.encryptedKeyB64);
+          setIv(enc.ivB64);
+          isEncrypted = true;
+        }
+      } else {
+        setRawFiles(files);
+        const single = files[0];
+        if (isPdfFile(single)) {
+          const arrayBuffer = await single.arrayBuffer();
+          const pdf = await PDFDocument.load(arrayBuffer);
+          claimedPages = pdf.getPageCount();
+          if (publicKey) {
+            const enc = await encryptBufferForKiosk(new Uint8Array(arrayBuffer), publicKey);
+            payloadToUpload = enc.encryptedBlob;
+            setEncryptedKey(enc.encryptedKeyB64);
+            setIv(enc.ivB64);
+            isEncrypted = true;
+          }
+        } else if (isSupportedImageFile(single) && publicKey) {
+          const merged = await mergeFilesForPrint([single], false);
+          claimedPages = 1;
+          const enc = await encryptBufferForKiosk(merged.mergedPdfBytes, publicKey);
+          payloadToUpload = enc.encryptedBlob;
+          setEncryptedKey(enc.encryptedKeyB64);
+          setIv(enc.ivB64);
           isEncrypted = true;
         }
       }
-      
-      const formData = new FormData();
-      formData.append('file', payloadToUpload, finalFileName);
-      formData.append('isEncrypted', isEncrypted);
-      formData.append('claimedPages', claimedPages);
 
-      const response = await axios.post(`${API_URL}/api/upload`, formData, {
-        headers: { 'Content-Type': 'multipart/form-data', ...authHeaders() }
+      const data = await uploadPreparedPayload({
+        blob: payloadToUpload,
+        filename: finalFileName,
+        isEncrypted,
+        claimedPages,
+        blankPages,
       });
-      
-      if (response.data.success) {
-        const data = response.data.file;
-        data.pages = (isEncrypted || files.length > 1) ? claimedPages : data.pages; 
-        // Force the filename to match our merged name in UI
-        data.originalName = finalFileName;
-        setFileData(data);
-        socket.emit('file_uploaded', { sessionId, fileData: data });
-        setStep(2);
+      if (files.length > 1) {
+        data.duplexMerged = settings.duplex === 'double';
+        if (!isEncrypted) {
+          // Unencrypted upload reports physical PDF pages; keep billable count aligned
+          data.billablePages = claimedPages;
+        }
       }
+
+      setFileData(data);
+      if (socket) socket.emit('file_uploaded', { sessionId, fileData: data });
+      setStep(2);
     } catch (err) {
       console.error(err);
-      if (err.message && err.message.includes('Cannot merge')) {
+      if (err.message && /encrypt|password/i.test(err.message)) {
+        showError('Password-protected PDFs cannot be processed automatically. Please remove the password and re-upload.');
+      } else if (err.message && /Cannot merge|Only PDFs/i.test(err.message)) {
         showError(err.message);
       } else if (err.code === 'ECONNABORTED' || (err.message && err.message.includes('timeout'))) {
         showError('Server is waking up, please try again in a few seconds.');
@@ -340,6 +421,7 @@ const MobileView = () => {
       }
     } finally {
       setUploading(false);
+      e.target.value = '';
     }
   };
 
@@ -352,14 +434,66 @@ const MobileView = () => {
   };
 
   const handlePrintSettingsSubmit = async () => {
+    const normalizedCustomRange = settings.pageRangeType === 'custom'
+      ? (settings.customRange || '').replace(/\s+/g, '')
+      : '';
+
+    if (settings.pageRangeType === 'custom' && normalizedCustomRange && !/^[0-9,-]+$/.test(normalizedCustomRange)) {
+      showError('Custom page range can only contain numbers, commas, and hyphens (e.g. 1-3, 5).');
+      return;
+    }
+
     setIsSubmittingSettings(true);
     try {
-      const payload = { file: fileData, settings };
-      if (encryptedKey && iv) {
-        payload.encryptedKey = encryptedKey;
-        payload.iv = iv;
+      let activeFileData = fileData;
+      let activeEncryptedKey = encryptedKey;
+      let activeIv = iv;
+
+      // Re-merge with duplex blank-page alignment when switching multiple files to double-sided
+      if (rawFiles.length > 1 && settings.duplex === 'double' && fileData && !fileData.duplexMerged) {
+        const merged = await mergeFilesForPrint(rawFiles, true);
+        if (merged.layout.blankPagesInserted > 0) {
+          const billable = merged.documentPageCounts.reduce((a, b) => a + b, 0);
+          let blob = new Blob([merged.mergedPdfBytes], { type: 'application/pdf' });
+          let isEncrypted = false;
+          if (publicKey) {
+            const enc = await encryptBufferForKiosk(merged.mergedPdfBytes, publicKey);
+            blob = enc.encryptedBlob;
+            activeEncryptedKey = enc.encryptedKeyB64;
+            activeIv = enc.ivB64;
+            isEncrypted = true;
+            setEncryptedKey(activeEncryptedKey);
+            setIv(activeIv);
+          }
+          const updated = await uploadPreparedPayload({
+            blob,
+            filename: fileData.originalName,
+            isEncrypted,
+            claimedPages: billable,
+            blankPages: merged.layout.blankPagesInserted,
+          });
+          updated.duplexMerged = true;
+          updated.billablePages = billable;
+          activeFileData = updated;
+          setFileData(updated);
+          if (socket) socket.emit('file_uploaded', { sessionId, fileData: updated });
+        }
       }
-      
+
+      const normalizedSettings = {
+        ...settings,
+        customRange: normalizedCustomRange || undefined,
+      };
+      const payload = {
+        file: activeFileData,
+        settings: normalizedSettings,
+        blankPages: activeFileData?.blankPages || 0,
+      };
+      if (activeEncryptedKey && activeIv) {
+        payload.encryptedKey = activeEncryptedKey;
+        payload.iv = activeIv;
+      }
+
       const res = await axios.post(`${API_URL}/api/jobs`, payload, { timeout: 15000, headers: authHeaders() });
       if (res.data.success) {
         setJobId(res.data.job.shortId);
@@ -369,15 +503,15 @@ const MobileView = () => {
         try {
           sessionStorage.setItem('printgo_pending_job', JSON.stringify({ jobId: res.data.job.shortId, price: serverCost }));
         } catch (e) {}
-        socket.emit('payment_initiated', { sessionId, price: serverCost, jobId: res.data.job.shortId });
+        if (socket) socket.emit('payment_initiated', { sessionId, price: serverCost, jobId: res.data.job.shortId });
         setStep(3);
       }
-    } catch (err) { 
+    } catch (err) {
       console.error(err);
       if (err.code === 'ECONNABORTED' || (err.message && err.message.includes('timeout'))) {
         showError('Server is waking up, please try again in a few seconds.');
       } else {
-        showError('Failed to save settings. Please try again.');
+        showError(err.response?.data?.error || 'Failed to save settings. Please try again.');
       }
     } finally {
       setIsSubmittingSettings(false);
@@ -536,7 +670,7 @@ const MobileView = () => {
               <label className="form-label mb-2 block">Pages</label>
               <div className="grid grid-cols-2 gap-3 mb-3">
                 <div className={`selection-card ${settings.pageRangeType === 'all' ? 'selected' : ''}`} onClick={() => setSettings(p => ({ ...p, pageRangeType: 'all' }))}>
-                  <p className="font-bold text-sm text-center">All ({fileData?.pages})</p>
+                  <p className="font-bold text-sm text-center">All ({fileData?.billablePages || fileData?.pages})</p>
                 </div>
                 <div className={`selection-card ${settings.pageRangeType === 'custom' ? 'selected' : ''}`} onClick={() => setSettings(p => ({ ...p, pageRangeType: 'custom' }))}>
                   <p className="font-bold text-sm text-center">Custom Range</p>

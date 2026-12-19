@@ -192,12 +192,24 @@ describe('Payment Webhooks & Refund Tests', () => {
       data: { refund_status: 'SUCCESS' }
     });
 
-    mockPrisma.printJob.findUnique.mockResolvedValue({
+    const paidFailedJob = {
       ...testJob,
+      status: 'FAILED',
       payment: { ...testPayment, status: 'SUCCESS' }
+    };
+
+    mockPrisma.printJob.findUnique.mockResolvedValue(paidFailedJob);
+    mockPrisma.$transaction.mockImplementationOnce(async (cb) => {
+      const tx = {
+        payment: {
+          update: jest.fn().mockResolvedValue({ ...testPayment, status: 'REFUNDED' })
+        },
+        printJob: {
+          update: jest.fn().mockResolvedValue({ ...paidFailedJob, status: 'REFUNDED' })
+        }
+      };
+      return cb(tx);
     });
-    mockPrisma.payment.update.mockResolvedValue({ ...testPayment, status: 'REFUNDED' });
-    mockPrisma.printJob.update.mockResolvedValue({ ...testJob, status: 'REFUNDED' });
 
     const res = await request(app)
       .post(`/api/payments/refund/${testJob.shortId}`)

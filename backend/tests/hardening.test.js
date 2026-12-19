@@ -1,0 +1,234 @@
+const crypto = require('crypto');
+const request = require('supertest');
+const express = require('express');
+const jwt = require('jsonwebtoken');
+
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'test_hardening_jwt_secret_123456';
+process.env.CASHFREE_SECRET_KEY = process.env.CASHFREE_SECRET_KEY || 'test_cashfree_secret_key';
+
+// Mock Prisma before requiring route/service modules
+jest.mock('../src/utils/prisma', () => ({
+  printJob: {
+    findUnique: jest.fn(),
+    update: jest.fn(),
+    findMany: jest.fn(),
+  },
+  payment: {
+    findUnique: jest.fn(),
+    update: jest.fn(),
+  },
+  $transaction: jest.fn(),
+  $disconnect: jest.fn(),
+}));
+
+const mockPrisma = require('../src/utils/prisma');
+const { isTrustedFileUrl, signFileToken, verifyFileToken } = require('../src/utils/fileToken');
+const { calculatePrice } = require('../src/services/pricing.service');
+const { isValidJobTransition } = require('../src/utils/stateMachine');
+const jobsService = require('../src/modules/jobs/jobs.service');
+const jobsController = require('../src/modules/jobs/jobs.controller');
+const paymentsRoutes = require('../src/modules/payments/payments.routes');
+const { errorHandler } = require('../src/middlewares/error');
+
+describe('Technical Hardening Security & Reliability Suite', () => {
+  afterEach(() => {
+    jest.clearAllMocks();
+  });
+
+  describe('fileToken HMAC Integrity & isTrustedFileUrl SSRF Protection', () => {
+    const baseFile = {
+      filename: 'https://printgo-ssoi.onrender.com/uploads/abc-123.pdf',
+      mimetype: 'application/pdf',
+      size: 20480,
+      pages: 4,
+      isEncrypted: true,
+      blankPages: 1,
+    };
+
+    it('verifies a valid token and rejects page count / URL / blankPages tampering', () => {
+      const token = signFileToken(baseFile);
+
+      expect(verifyFileToken(token, baseFile)).toEqual(
+        expect.objectContaining({
+          valid: true,
+          payload: expect.objectContaining({ pages: 4, blankPages: 1 }),
+        })
+      );
+
+      expect(verifyFileToken(token, { ...baseFile, pages: 1 }).valid).toBe(false);
+      expect(verifyFileToken(token, { ...baseFile, filename: 'https://evil.com/x.pdf' }).valid).toBe(false);
+      expect(verifyFileToken(token, { ...baseFile, blankPages: 0 }).valid).toBe(false);
+      expect(verifyFileToken(`${token}tamper`, baseFile).valid).toBe(false);
+    });
+
+    it('rejects expired tokens', () => {
+      const spy = jest.spyOn(Date, 'now').mockReturnValue(1_000_000);
+      const expiredToken = signFileToken(baseFile);
+      spy.mockReturnValue(1_000_000 + 3 * 60 * 60 * 1000); // +3h (> 2h TTL)
+
+      expect(verifyFileToken(expiredToken, baseFile)).toEqual(
+        expect.objectContaining({
+          valid: false,
+          reason: expect.stringMatching(/Upload token expired/),
+        })
+      );
+      spy.mockRestore();
+    });
+
+    it('allows only trusted upload paths and blocks SSRF URLs', () => {
+      expect(isTrustedFileUrl('/uploads/doc1.pdf')).toBe(true);
+      expect(isTrustedFileUrl('https://printgo-ssoi.onrender.com/uploads/doc1.pdf')).toBe(true);
+      expect(isTrustedFileUrl('http://localhost:5000/uploads/doc1.pdf')).toBe(true);
+
+      expect(isTrustedFileUrl('http://169.254.169.254/latest/meta-data')).toBe(false);
+      expect(isTrustedFileUrl('http://127.0.0.1:5000/api/admin')).toBe(false);
+      expect(isTrustedFileUrl('https://attacker.com/uploads/doc1.pdf')).toBe(false);
+      expect(isTrustedFileUrl('/uploads/../../etc/passwd')).toBe(false);
+      expect(isTrustedFileUrl('javascript:alert(1)')).toBe(false);
+    });
+  });
+
+  describe('Pricing Service Range Normalization & Deduplication', () => {
+    it('deduplicates overlapping pages, handles spaces, and avoids out-of-range negative charges', () => {
+      const doc = { pages: 5 };
+
+      // "1-3, 2-4" -> pages {1,2,3,4} = 4 pages (not 6!)
+      const overlap = calculatePrice(
+        { color: 'bw', duplex: 'single', copies: 1, pageRangeType: 'custom', customRange: ' 1 - 3 , 2 - 4 ' },
+        doc
+      );
+      expect(overlap).toEqual({ cost: 8, pagesToPrint: 4 });
+
+      // "99-105" out-of-range on a 5-page doc falls back to all 5 pages safely
+      const overflow = calculatePrice(
+        { color: 'bw', duplex: 'single', copies: 1, pageRangeType: 'custom', customRange: '99-105' },
+        doc
+      );
+      expect(overflow).toEqual({ cost: 10, pagesToPrint: 5 });
+    });
+  });
+
+  describe('Job State Machine Enforcement', () => {
+    it('supports REFUNDED transitions and blocks invalid reverse transitions', async () => {
+      expect(isValidJobTransition('WAITING', 'REFUNDED')).toBe(true);
+      expect(isValidJobTransition('FAILED', 'REFUNDED')).toBe(true);
+      expect(isValidJobTransition('REFUNDED', 'WAITING')).toBe(false);
+
+      mockPrisma.printJob.findUnique.mockResolvedValue({
+        shortId: 'job12345',
+        status: 'COMPLETED',
+        machineId: 'm1',
+        machine: { companyId: 'c1' },
+      });
+
+      await expect(
+        jobsService.updateJobStatus('job12345', 'WAITING', { role: 'SUPERADMIN' })
+      ).rejects.toThrow(/Invalid job status transition/);
+      expect(mockPrisma.printJob.update).not.toHaveBeenCalled();
+    });
+  });
+
+  describe('CSV Export Formula Injection Sanitization', () => {
+    it('escapes leading =, +, -, @ characters in exported CSV cells', async () => {
+      mockPrisma.printJob.findMany.mockResolvedValue([
+        {
+          shortId: 'j1',
+          createdAt: '2026-12-19T00:00:00.000Z',
+          status: 'COMPLETED',
+          machine: { name: '=CMD|calc!A0' },
+          customer: { email: '@attacker.com' },
+          document: { originalName: '+SUM(1,2).pdf' },
+          pagesToPrint: 2,
+          color: 'bw',
+          duplex: 'single',
+          cost: 4,
+        },
+      ]);
+
+      const req = { user: { role: 'SUPERADMIN' } };
+      let body = '';
+      const res = {
+        header: jest.fn(),
+        attachment: jest.fn(),
+        setHeader: jest.fn(),
+        send: jest.fn((payload) => { body = payload; }),
+      };
+
+      await jobsController.exportJobsCsv(req, res, jest.fn());
+
+      expect(res.send).toHaveBeenCalledTimes(1);
+      expect(body).toContain('"\'=CMD|calc!A0"');
+      expect(body).toContain('"\'@attacker.com"');
+      expect(body).toContain('"\'+SUM(1,2).pdf"');
+    });
+  });
+
+  describe('Payments Route Auth, IDOR & Webhook Anti-Replay', () => {
+    const app = express();
+    app.use(express.json({
+      verify: (req, res, buf) => { req.rawBody = buf.toString(); },
+    }));
+    app.set('io', { to: jest.fn().mockReturnThis(), emit: jest.fn() });
+    app.use('/api/payments', paymentsRoutes);
+    app.use(errorHandler);
+
+    it('rejects unauthenticated GET /api/payments/verify/:id (401)', async () => {
+      const res = await request(app).get('/api/payments/verify/job123');
+      expect(res.statusCode).toBe(401);
+    });
+
+    it('blocks IDOR when session belongs to another kiosk machine (403)', async () => {
+      const sessionToken = jwt.sign(
+        { sessionId: 'sess-1', machineId: 'machine-A', type: 'session' },
+        process.env.JWT_SECRET,
+        { expiresIn: '1h' }
+      );
+      mockPrisma.printJob.findUnique.mockResolvedValue({
+        shortId: 'job999',
+        status: 'PENDING_PAYMENT',
+        machineId: 'machine-B',
+        machine: { companyId: 'comp-1' },
+      });
+
+      const res = await request(app)
+        .get('/api/payments/verify/job999')
+        .set('Authorization', `Bearer ${sessionToken}`);
+
+      expect(res.statusCode).toBe(403);
+      expect(res.body.error).toMatch(/Access denied/);
+    });
+
+    it('rejects Cashfree webhook replay timestamps older than 5 minutes (401)', async () => {
+      const payload = { data: { order: { order_id: 'order_stale' } } };
+      const rawBody = JSON.stringify(payload);
+      const staleTs = String(Date.now() - 10 * 60 * 1000); // 10 min ago
+      const signature = crypto
+        .createHmac('sha256', process.env.CASHFREE_SECRET_KEY)
+        .update(staleTs + rawBody)
+        .digest('base64');
+
+      const res = await request(app)
+        .post('/api/payments/webhook')
+        .set('x-webhook-timestamp', staleTs)
+        .set('x-webhook-signature', signature)
+        .send(payload);
+
+      expect(res.statusCode).toBe(401);
+      expect(res.text).toMatch(/Expired webhook timestamp/i);
+    });
+
+    it('rejects invalid Cashfree webhook signatures even with fresh timestamp (401)', async () => {
+      const payload = { data: { order: { order_id: 'order_bad_sig' } } };
+      const freshTs = String(Date.now());
+      const fakeSig = Buffer.from('a'.repeat(32)).toString('base64');
+
+      const res = await request(app)
+        .post('/api/payments/webhook')
+        .set('x-webhook-timestamp', freshTs)
+        .set('x-webhook-signature', fakeSig)
+        .send(payload);
+
+      expect(res.statusCode).toBe(401);
+    });
+  });
+});

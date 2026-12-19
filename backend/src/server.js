@@ -14,6 +14,12 @@ const { nodeProfilingIntegration } = require('@sentry/profiling-node');
 const logger = require('./utils/logger');
 const { errorHandler } = require('./middlewares/error');
 const setupSockets = require('./socket');
+const prisma = require('./utils/prisma');
+
+if (process.env.NODE_ENV === 'production' && !process.env.JWT_SECRET) {
+  logger.error('FATAL: JWT_SECRET environment variable is missing in production.');
+  process.exit(1);
+}
 
 // Initialize Express App
 const app = express();
@@ -23,19 +29,27 @@ if (process.env.SENTRY_DSN) {
   Sentry.init({
     dsn: process.env.SENTRY_DSN,
     integrations: [nodeProfilingIntegration()],
-    tracesSampleRate: 1.0, 
-    profilesSampleRate: 1.0, 
+    tracesSampleRate: 1.0,
+    profilesSampleRate: 1.0,
   });
 }
 
 const { createAdapter } = require('@socket.io/redis-adapter');
 const { connection } = require('./services/redisClient');
 
+const ALLOWED_ORIGINS = [
+  "https://print-go-steel.vercel.app",
+  "http://localhost:5173",
+  "http://localhost:4173",
+  "http://localhost:5174",
+  ...(process.env.FRONTEND_URL ? [process.env.FRONTEND_URL] : [])
+];
+
 // Server & Socket.IO Setup
 const server = http.createServer(app);
 const io = new Server(server, {
   cors: {
-    origin: ["https://print-go-steel.vercel.app", "http://localhost:5173", "http://localhost:4173", "http://localhost:5174"],
+    origin: ALLOWED_ORIGINS,
     methods: ["GET", "POST", "PUT"],
     credentials: true
   }
@@ -61,16 +75,40 @@ setupSockets(io);
 // Security & Middlewares
 app.use(helmet());
 app.use(cors({
-  origin: ["https://print-go-steel.vercel.app", "http://localhost:5173", "http://localhost:4173", "http://localhost:5174"],
+  origin: ALLOWED_ORIGINS,
   methods: ["GET", "POST", "PUT", "DELETE"],
   credentials: true
 }));
 
+// Generous API limiter so shared campus NAT routers polling status don't get 429 throttled
 const apiLimiter = rateLimit({
-  windowMs: 15 * 60 * 1000, // 15 minutes
-  max: 100, // 100 req per IP
-  message: 'Too many requests, please try again later.'
+  windowMs: 15 * 60 * 1000,
+  max: 1000,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: 'Too many requests, please try again later.' }
 });
+
+// Strict brute-force protection on admin login
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: 'Too many login attempts, please wait 15 minutes.' }
+});
+
+// Upload limiter to prevent disk/S3 flooding
+const uploadLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 60,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { success: false, message: 'Upload rate limit exceeded, please wait.' }
+});
+
+app.use('/api/auth/login', loginLimiter);
+app.use('/api/upload', uploadLimiter);
 app.use('/api/', apiLimiter);
 
 app.use(express.json({
@@ -85,13 +123,19 @@ const { fileAuth } = require('./middlewares/fileAuth');
 const { serveDocument } = require('./modules/files/file.controller');
 const uploadsDir = path.join(__dirname, '../uploads');
 if (!fs.existsSync(uploadsDir)) {
-  fs.mkdirSync(uploadsDir);
+  fs.mkdirSync(uploadsDir, { recursive: true });
 }
 app.get('/uploads/:filename', fileAuth, serveDocument);
 
-// Health Check (Keep-Alive for Render Free Tier)
-app.get('/api/health', (req, res) => {
-  res.status(200).json({ status: 'ok', timestamp: new Date().toISOString() });
+// Deep Health Check (Verifies PostgreSQL connectivity)
+app.get('/api/health', async (req, res) => {
+  try {
+    await prisma.$queryRaw`SELECT 1`;
+    res.status(200).json({ status: 'ok', db: 'connected', timestamp: new Date().toISOString() });
+  } catch (err) {
+    logger.error('Health check database ping failed:', err.message);
+    res.status(503).json({ status: 'degraded', db: 'disconnected', timestamp: new Date().toISOString() });
+  }
 });
 
 // Routes
@@ -119,52 +163,54 @@ if (process.env.SENTRY_DSN) {
 }
 app.use(errorHandler);
 
-// Initialize Queue Worker
+// Initialize Queue Workers
 const { initWorker } = require('./services/queueService');
 const { initUploadWorker } = require('./services/uploadWorker');
 try {
   initWorker(io);
   initUploadWorker();
 } catch (e) {
-  logger.warn('Failed to initialize queue workers, possibly Redis not running: ' + e.message);
+  logger.warn('Failed to initialize queue workers, falling back cleanly: ' + e.message);
 }
 
 const port = process.env.PORT || 5000;
 
-// Auto-seed database on startup for fresh deployments
+// Optional environment-driven auto-seeding (never embed default passwords in code)
 const autoSeed = async () => {
   try {
-    const prisma = require('./utils/prisma');
-    
-    // Seed Machine
-    const machineKey = "new_rotated_machine_key_1a2b3c4d5e6f";
-    const existingMachine = await prisma.machine.findUnique({ where: { machineKey }});
-    if (!existingMachine) {
-      await prisma.machine.create({
-        data: {
-          name: 'Main Shop Printer',
-          location: 'Front Desk',
-          machineKey: machineKey,
-          status: 'ACTIVE',
-        }
-      });
-      logger.info('✅ Auto-seeded default machine!');
+    const machineKey = process.env.SEED_MACHINE_KEY;
+    if (machineKey) {
+      const existingMachine = await prisma.machine.findUnique({ where: { machineKey } });
+      if (!existingMachine) {
+        await prisma.machine.create({
+          data: {
+            name: process.env.SEED_MACHINE_NAME || 'Main Shop Printer',
+            location: process.env.SEED_MACHINE_LOCATION || 'Front Desk',
+            machineKey,
+            status: 'ACTIVE',
+          }
+        });
+        logger.info('✅ Auto-seeded configured default machine.');
+      }
     }
 
-    // Seed Admin
-    const existingAdmin = await prisma.user.findUnique({ where: { email: 'admin@printgo.in' }});
-    if (!existingAdmin) {
-      const bcrypt = require('bcrypt');
-      const hashedPassword = await bcrypt.hash('pg_admin_P#9xK2m$Q', 10);
-      await prisma.user.create({
-        data: {
-          name: 'PrintGo Admin',
-          email: 'admin@printgo.in',
-          password: hashedPassword,
-          role: 'SUPERADMIN'
-        }
-      });
-      logger.info('✅ Auto-seeded superadmin!');
+    const seedAdminEmail = process.env.SEED_ADMIN_EMAIL || 'admin@printgo.in';
+    const seedAdminPass = process.env.SEED_ADMIN_PASS || process.env.ADMIN_PASS;
+    if (seedAdminPass && process.env.AUTO_SEED_ADMIN === 'true') {
+      const existingAdmin = await prisma.user.findUnique({ where: { email: seedAdminEmail } });
+      if (!existingAdmin) {
+        const bcrypt = require('bcrypt');
+        const hashedPassword = await bcrypt.hash(seedAdminPass, 12);
+        await prisma.user.create({
+          data: {
+            name: 'PrintGo Admin',
+            email: seedAdminEmail,
+            password: hashedPassword,
+            role: 'SUPERADMIN'
+          }
+        });
+        logger.info(`✅ Auto-seeded configured admin user (${seedAdminEmail}).`);
+      }
     }
   } catch (error) {
     logger.error('Error during auto-seed:', error);

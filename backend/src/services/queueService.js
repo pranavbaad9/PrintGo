@@ -1,23 +1,19 @@
 const { Queue, Worker } = require('bullmq');
-const { connection } = require('./redisClient');
+const { connection, isRedisAvailable } = require('./redisClient');
 const prisma = require('../utils/prisma');
 const { isValidJobTransition } = require('../utils/stateMachine');
 
 let printQueue = null;
-let useRedis = !!process.env.REDIS_HOST; // Use Redis if configured
+let useRedis = Boolean(connection && process.env.NODE_ENV !== 'test');
 
 try {
   if (useRedis) {
     printQueue = new Queue('printQueue', { connection });
+    printQueue.on('error', () => {});
   } else {
-    throw new Error('REDIS_HOST not configured');
+    throw new Error('Redis queue disabled or not configured');
   }
-} catch(e) {
-  if (process.env.NODE_ENV === 'production') {
-    console.warn("⚠️ WARNING: BullMQ requires Redis in production for reliable scaling. Falling back to in-memory queue (not recommended for multi-instance deployments).");
-  } else {
-    console.warn("BullMQ initialization failed, using in-memory queue fallback.");
-  }
+} catch (e) {
   useRedis = false;
 }
 
@@ -53,6 +49,7 @@ const processJob = async (shortId) => {
           fileUrl: updatedJob.document ? updatedJob.document.filename : '', 
           originalName: updatedJob.document ? updatedJob.document.originalName : '',
           pagesToPrint: updatedJob.pagesToPrint,
+          blankPages: updatedJob.blankPages || 0,
           settings: {
             color: updatedJob.color,
             duplex: updatedJob.duplex,
@@ -96,6 +93,7 @@ const initWorker = (io) => {
     worker.on('failed', (job, err) => {
       console.error(`Job ${job.id} failed with error ${err.message}`);
     });
+    worker.on('error', () => {});
     return worker;
   } catch(e) {
     useRedis = false;
@@ -106,8 +104,8 @@ const initWorker = (io) => {
 
 const startPrintingProcess = async (shortId, io) => {
   if (!globalIo && io) globalIo = io;
-  
-  if (useRedis && printQueue) {
+
+  if (useRedis && printQueue && isRedisAvailable()) {
     try {
       // Race with a 2.5s timeout so a dead/limited Redis never blocks printing
       await Promise.race([
@@ -199,16 +197,20 @@ setInterval(async () => {
     });
 
     for (const job of stuckJobs) {
-      console.error(`⚠️  Job ${job.shortId} stuck in PRINTING for >15 mins. Marking FAILED.`);
-      await prisma.printJob.update({
-        where: { id: job.id },
-        data: { status: 'FAILED' }
-      });
-      
-      if (job.paymentId) {
-        console.log(`Initiating automated refund for stuck job ${job.shortId}...`);
-        const paymentsService = require('../modules/payments/payments.service');
-        await paymentsService.refundPayment(job.shortId);
+      try {
+        console.error(`⚠️  Job ${job.shortId} stuck in PRINTING for >15 mins. Marking FAILED.`);
+        await prisma.printJob.update({
+          where: { id: job.id },
+          data: { status: 'FAILED' }
+        });
+
+        if (job.paymentId) {
+          console.log(`Initiating automated refund for stuck job ${job.shortId}...`);
+          const paymentsService = require('../modules/payments/payments.service');
+          await paymentsService.refundPayment(job.shortId);
+        }
+      } catch (refundErr) {
+        console.error(`⚠️  Stuck-job recovery/refund failed for ${job.shortId}:`, refundErr.message);
       }
     }
 
@@ -235,7 +237,7 @@ setInterval(async () => {
   } catch (error) {
     console.error('Error during cleanup:', error);
   }
-}, 15 * 60 * 1000);
+}, 15 * 60 * 1000).unref();
 
 module.exports = {
   startPrintingProcess,
