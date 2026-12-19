@@ -231,4 +231,77 @@ describe('Technical Hardening Security & Reliability Suite', () => {
       expect(res.statusCode).toBe(401);
     });
   });
+
+  describe('Environment-Parameterized Seed Scripts', () => {
+    const { seedSuperadmin } = require('../seed_superadmin');
+    const { seedMachine } = require('../seed_machine');
+
+    it('skips superadmin seeding when env credentials are missing or placeholder', async () => {
+      const fakePrisma = {
+        user: { findUnique: jest.fn(), create: jest.fn() },
+      };
+
+      await expect(seedSuperadmin(fakePrisma, {})).resolves.toEqual({
+        seeded: false,
+        reason: 'missing_credentials',
+      });
+      await expect(
+        seedSuperadmin(fakePrisma, {
+          SEED_ADMIN_EMAIL: 'admin@printgo.in',
+          SEED_ADMIN_PASS: 'CHANGE_ME_MIN_16_CHARS',
+        })
+      ).resolves.toEqual({
+        seeded: false,
+        reason: 'missing_credentials',
+      });
+      expect(fakePrisma.user.create).not.toHaveBeenCalled();
+    });
+
+    it('creates superadmin using configured env credentials with bcrypt hash', async () => {
+      const fakePrisma = {
+        user: {
+          findUnique: jest.fn().mockResolvedValue(null),
+          create: jest.fn().mockResolvedValue({ email: 'ops@printgo.in' }),
+        },
+      };
+
+      const result = await seedSuperadmin(fakePrisma, {
+        SEED_ADMIN_EMAIL: 'ops@printgo.in',
+        SEED_ADMIN_PASS: 'SuperStrongPass!9876',
+      });
+
+      expect(result).toEqual({ seeded: true, email: 'ops@printgo.in' });
+      expect(fakePrisma.user.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          data: expect.objectContaining({
+            email: 'ops@printgo.in',
+            role: 'SUPERADMIN',
+            password: expect.not.stringMatching(/SuperStrongPass!9876/),
+          }),
+        })
+      );
+    });
+
+    it('skips machine seeding unless SEED_MACHINE_KEY is set', async () => {
+      const fakePrisma = {
+        machine: { findUnique: jest.fn(), create: jest.fn() },
+      };
+
+      await expect(seedMachine(fakePrisma, {})).resolves.toEqual({
+        seeded: false,
+        reason: 'missing_key',
+      });
+      expect(fakePrisma.machine.create).not.toHaveBeenCalled();
+
+      fakePrisma.machine.findUnique.mockResolvedValue(null);
+      fakePrisma.machine.create.mockResolvedValue({ id: 'm-new', name: 'Campus Kiosk' });
+
+      const seeded = await seedMachine(fakePrisma, {
+        SEED_MACHINE_KEY: 'env_key_64_chars_example',
+        SEED_MACHINE_NAME: 'Campus Kiosk',
+        SEED_MACHINE_LOCATION: 'Block A',
+      });
+      expect(seeded).toEqual({ seeded: true, machineId: 'm-new' });
+    });
+  });
 });

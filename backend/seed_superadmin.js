@@ -2,37 +2,49 @@ require('dotenv').config();
 const { PrismaClient } = require('@prisma/client');
 const bcrypt = require('bcrypt');
 
-const prisma = new PrismaClient();
+async function seedSuperadmin(prismaClient = new PrismaClient(), env = process.env) {
+  const email = env.SEED_ADMIN_EMAIL || env.ADMIN_USER;
+  const password = env.SEED_ADMIN_PASS || env.ADMIN_PASS;
+  const name = env.SEED_ADMIN_NAME || 'Global Super Admin';
 
-async function main() {
-  const email = 'superadmin@printgo.com';
-  const existingUser = await prisma.user.findUnique({
+  if (!email || !password || password.startsWith('CHANGE_ME')) {
+    console.log('Skipping superadmin seed: configure SEED_ADMIN_EMAIL and SEED_ADMIN_PASS (or ADMIN_USER and ADMIN_PASS).');
+    return { seeded: false, reason: 'missing_credentials' };
+  }
+
+  const existingUser = await prismaClient.user.findUnique({
     where: { email },
   });
 
   if (existingUser) {
     console.log(`Superadmin already exists: ${email}`);
-    return;
+    return { seeded: false, reason: 'already_exists' };
   }
 
-  const hashedPassword = await bcrypt.hash('Admin@123!', 12);
-  const user = await prisma.user.create({
+  const hashedPassword = await bcrypt.hash(password, 12);
+  const user = await prismaClient.user.create({
     data: {
       email,
       password: hashedPassword,
-      name: 'Global Super Admin',
+      name,
       role: 'SUPERADMIN',
     },
   });
 
-  console.log(`Created superadmin successfully: ${user.email} (Password: Admin@123!)`);
+  console.log(`Created superadmin successfully: ${user.email}`);
+  return { seeded: true, email: user.email };
 }
 
-main()
-  .catch((e) => {
-    console.error(e);
-    process.exit(1);
-  })
-  .finally(async () => {
-    await prisma.$disconnect();
-  });
+if (require.main === module) {
+  const prisma = new PrismaClient();
+  seedSuperadmin(prisma, process.env)
+    .catch((e) => {
+      console.error(e);
+      process.exit(1);
+    })
+    .finally(async () => {
+      await prisma.$disconnect();
+    });
+}
+
+module.exports = { seedSuperadmin };
