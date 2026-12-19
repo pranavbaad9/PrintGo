@@ -1,0 +1,22 @@
+[Unit]
+Description=PrintGo Raspberry Pi Printer Agent
+After=network-online.target cups.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/opt/printgo/printer-agent
+EnvironmentFile=/opt/printgo/printer-agent/.env
+ExecStart=/usr/bin/node /opt/printgo/printer-agent/index.js
+Restart=always
+RestartSec=5
+MemoryMax=300M
+NoNewPrivileges=true
+PrivateTmp=false
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=printgo-agent
+
+[Install]
+WantedBy=multi-user.target

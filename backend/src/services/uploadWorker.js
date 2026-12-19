@@ -2,6 +2,8 @@ const { Worker } = require('bullmq');
 const { connection } = require('./redisClient');
 const uploadService = require('../modules/upload/upload.service');
 
+let activeUploadWorker = null;
+
 const initUploadWorker = () => {
   if (!connection || process.env.NODE_ENV === 'test') {
     return null;
@@ -18,6 +20,7 @@ const initUploadWorker = () => {
     });
     worker.on('error', () => {});
 
+    activeUploadWorker = worker;
     return worker;
   } catch (err) {
     console.warn('Upload worker disabled:', err.message);
@@ -25,4 +28,13 @@ const initUploadWorker = () => {
   }
 };
 
-module.exports = { initUploadWorker };
+const shutdownUploadWorker = async () => {
+  if (activeUploadWorker) {
+    try {
+      await activeUploadWorker.close();
+    } catch {}
+    activeUploadWorker = null;
+  }
+};
+
+module.exports = { initUploadWorker, shutdownUploadWorker };

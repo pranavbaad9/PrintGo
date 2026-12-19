@@ -49,4 +49,18 @@ if (process.env.REDIS_HOST && process.env.DISABLE_REDIS !== 'true' && process.en
 
 const isRedisAvailable = () => Boolean(connection && redisHealthy && !redisDisabledReason);
 
-module.exports = { connection, isRedisAvailable };
+const closeRedis = async () => {
+  if (!connection) return;
+  try {
+    await Promise.race([
+      connection.quit(),
+      new Promise((resolve) => setTimeout(resolve, 2000))
+    ]);
+  } catch {
+    try {
+      connection.disconnect();
+    } catch {}
+  }
+};
+
+module.exports = { connection, isRedisAvailable, closeRedis };

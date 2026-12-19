@@ -84,17 +84,30 @@ class SpoolerMonitor {
     });
   }
 
-  startPollingJob(jobId, localFilePath, socket) {
+  startPollingJob(jobId, localFilePath, socket, onFinish = null) {
     if (!isValidJobId(jobId)) {
       throw new Error(`Invalid jobId format: ${jobId}`);
     }
+
+    let settled = false;
+    const finishJob = (pollHandle, eventName, payload) => {
+      if (settled) return;
+      settled = true;
+      if (pollHandle) clearInterval(pollHandle);
+      socket.emit(eventName, payload);
+      if (fs.existsSync(localFilePath)) {
+        try { fs.unlinkSync(localFilePath); } catch {}
+      }
+      if (typeof onFinish === 'function') {
+        try { onFinish(); } catch {}
+      }
+    };
 
     if (!this.printerName || this.printerName === 'SimulationMode') {
       console.log(`⚠️  SIMULATION MODE: Bypassing physical print for job ${jobId}`);
       socket.emit('print_spooler_success', { jobId });
       setTimeout(() => {
-        socket.emit('print_physical_success', { jobId });
-        if (fs.existsSync(localFilePath)) fs.unlinkSync(localFilePath);
+        finishJob(null, 'print_physical_success', { jobId });
       }, 3000);
       return null;
     }
@@ -107,13 +120,11 @@ class SpoolerMonitor {
     const pollSpooler = setInterval(() => {
       checkAttempts++;
       if (checkAttempts > maxAttempts) {
-        clearInterval(pollSpooler);
         console.error(`⚠️  Spooler monitoring timed out for Job ${jobId}. Emitting physical error.`);
-        socket.emit('print_physical_error', { jobId, error: 'Spooler Timeout' });
         if (!isWin) {
           this.execFile('cancel', [this.printerName], () => {});
         }
-        if (fs.existsSync(localFilePath)) fs.unlinkSync(localFilePath);
+        finishJob(pollSpooler, 'print_physical_error', { jobId, error: 'Spooler Timeout' });
         return;
       }
 
@@ -122,10 +133,8 @@ class SpoolerMonitor {
           if (error) return;
           if (!stdout || stdout.trim() === '') {
             if (wasSeenInQueue || checkAttempts > 5) {
-              clearInterval(pollSpooler);
               console.log(`✅ Job ${jobId} physically completed (cleared from spooler)!`);
-              socket.emit('print_physical_success', { jobId });
-              if (fs.existsSync(localFilePath)) fs.unlinkSync(localFilePath);
+              finishJob(pollSpooler, 'print_physical_success', { jobId });
             }
             return;
           }
@@ -140,17 +149,13 @@ class SpoolerMonitor {
               wasSeenInQueue = true;
               const status = ourJob.JobStatus || '';
               if (status.includes('Error') || status.includes('PaperOut') || status.includes('PaperJam') || status.includes('Blocked')) {
-                clearInterval(pollSpooler);
                 console.error(`❌ Physical Print Error for Job ${jobId}: ${status}`);
-                socket.emit('print_physical_error', { jobId, error: status });
                 this.execFile('powershell.exe', ['-Command', `Get-PrintJob -PrinterName '${this.printerName}' | Where-Object DocumentName -like '*${jobId}*' | Remove-PrintJob`]);
-                if (fs.existsSync(localFilePath)) fs.unlinkSync(localFilePath);
+                finishJob(pollSpooler, 'print_physical_error', { jobId, error: status });
               }
             } else if (wasSeenInQueue) {
-              clearInterval(pollSpooler);
               console.log(`✅ Job ${jobId} physically completed (cleared from spooler)!`);
-              socket.emit('print_physical_success', { jobId });
-              if (fs.existsSync(localFilePath)) fs.unlinkSync(localFilePath);
+              finishJob(pollSpooler, 'print_physical_success', { jobId });
             }
           } catch {
             // JSON parse error, retry next second
@@ -170,20 +175,16 @@ class SpoolerMonitor {
                 if (pErr || !pOut) return;
                 const lower = pOut.toLowerCase();
                 if (lower.includes('paper out') || lower.includes('media empty') || lower.includes('jam') || lower.includes('paused')) {
-                  clearInterval(pollSpooler);
                   const fault = lower.includes('jam') ? 'Paper Jam' : lower.includes('paused') ? 'Printer Paused' : 'Out of Paper';
                   console.error(`❌ CUPS Fault during Job ${jobId}: ${fault}`);
-                  socket.emit('print_physical_error', { jobId, error: fault });
                   this.execFile('cancel', [this.printerName], () => {});
-                  if (fs.existsSync(localFilePath)) fs.unlinkSync(localFilePath);
+                  finishJob(pollSpooler, 'print_physical_error', { jobId, error: fault });
                 }
               });
             }
           } else if (wasSeenInQueue || checkAttempts > 5) {
-            clearInterval(pollSpooler);
             console.log(`✅ Job ${jobId} physically completed (cleared from spooler)!`);
-            socket.emit('print_physical_success', { jobId });
-            if (fs.existsSync(localFilePath)) fs.unlinkSync(localFilePath);
+            finishJob(pollSpooler, 'print_physical_success', { jobId });
           }
         });
       }

@@ -45,10 +45,14 @@ const getMyMachines = async (req, res, next) => {
 
 const getAgentVersion = async (req, res, next) => {
   try {
-    // In a real enterprise system, this hash would be stored in the DB and configurable by SuperAdmins
-    // Hardcoding a secure default pinned hash for the OTA updater
-    const PINNED_HASH = process.env.AGENT_PINNED_HASH || 'main'; // Defaulting to main if not explicitly pinned via env
-    res.json({ success: true, hash: PINNED_HASH });
+    const pinnedHash = process.env.AGENT_PINNED_HASH;
+    if (!pinnedHash || !/^[a-f0-9]{40}$/i.test(pinnedHash)) {
+      return res.status(503).json({
+        success: false,
+        error: 'OTA update target commit is not configured (set a 40-char git SHA in AGENT_PINNED_HASH)'
+      });
+    }
+    res.json({ success: true, hash: pinnedHash });
   } catch (error) {
     next(error);
   }

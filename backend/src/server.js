@@ -35,7 +35,7 @@ if (process.env.SENTRY_DSN) {
 }
 
 const { createAdapter } = require('@socket.io/redis-adapter');
-const { connection } = require('./services/redisClient');
+const { connection, isRedisAvailable, closeRedis } = require('./services/redisClient');
 
 const ALLOWED_ORIGINS = [
   "https://print-go-steel.vercel.app",
@@ -127,14 +127,36 @@ if (!fs.existsSync(uploadsDir)) {
 }
 app.get('/uploads/:filename', fileAuth, serveDocument);
 
-// Deep Health Check (Verifies PostgreSQL connectivity)
+let isShuttingDown = false;
+const getShuttingDown = () => isShuttingDown;
+
+// Deep Health Check (Verifies PostgreSQL connectivity, drain status & Redis state)
 app.get('/api/health', async (req, res) => {
+  if (isShuttingDown) {
+    return res.status(503).json({
+      status: 'draining',
+      db: 'draining',
+      timestamp: new Date().toISOString()
+    });
+  }
   try {
     await prisma.$queryRaw`SELECT 1`;
-    res.status(200).json({ status: 'ok', db: 'connected', timestamp: new Date().toISOString() });
+    res.status(200).json({
+      status: 'ok',
+      db: 'connected',
+      redis: isRedisAvailable() ? 'connected' : 'fallback',
+      uptimeSeconds: Math.round(process.uptime()),
+      memoryRssMb: Math.round(process.memoryUsage().rss / (1024 * 1024)),
+      timestamp: new Date().toISOString()
+    });
   } catch (err) {
     logger.error('Health check database ping failed:', err.message);
-    res.status(503).json({ status: 'degraded', db: 'disconnected', timestamp: new Date().toISOString() });
+    res.status(503).json({
+      status: 'degraded',
+      db: 'disconnected',
+      redis: isRedisAvailable() ? 'connected' : 'fallback',
+      timestamp: new Date().toISOString()
+    });
   }
 });
 
@@ -164,13 +186,17 @@ if (process.env.SENTRY_DSN) {
 app.use(errorHandler);
 
 // Initialize Queue Workers
-const { initWorker } = require('./services/queueService');
-const { initUploadWorker } = require('./services/uploadWorker');
-try {
-  initWorker(io);
-  initUploadWorker();
-} catch (e) {
-  logger.warn('Failed to initialize queue workers, falling back cleanly: ' + e.message);
+const { initWorker, shutdownPrintQueue } = require('./services/queueService');
+const { initUploadWorker, shutdownUploadWorker } = require('./services/uploadWorker');
+const { closeUploadQueues } = require('./modules/upload/upload.controller');
+
+if (process.env.NODE_ENV !== 'test') {
+  try {
+    initWorker(io);
+    initUploadWorker();
+  } catch (e) {
+    logger.warn('Failed to initialize queue workers, falling back cleanly: ' + e.message);
+  }
 }
 
 const port = process.env.PORT || 5000;
@@ -217,8 +243,51 @@ const autoSeed = async () => {
   }
 };
 
-autoSeed().then(() => {
-  server.listen(port, () => {
-    logger.info(`Enterprise PrintGo backend running at http://localhost:${port}`);
+const gracefulShutdown = async (signal) => {
+  if (isShuttingDown) return;
+  isShuttingDown = true;
+  logger.info(`Received ${signal}, initiating graceful shutdown...`);
+
+  const forceTimer = setTimeout(() => {
+    logger.error('Graceful shutdown timed out after 10s; forcing exit.');
+    process.exit(1);
+  }, 10000);
+  if (typeof forceTimer.unref === 'function') forceTimer.unref();
+
+  try {
+    await Promise.allSettled([
+      new Promise((resolve) => io.close(() => resolve())),
+      new Promise((resolve) => server.close(() => resolve())),
+      shutdownPrintQueue(),
+      shutdownUploadWorker(),
+      closeUploadQueues(),
+      closeRedis(),
+      prisma.$disconnect(),
+    ]);
+    logger.info('Graceful shutdown complete.');
+    if (require.main === module) process.exit(0);
+  } catch (err) {
+    logger.error('Error during graceful shutdown:', err);
+    if (require.main === module) process.exit(1);
+  }
+};
+
+if (require.main === module) {
+  process.on('SIGTERM', () => gracefulShutdown('SIGTERM'));
+  process.on('SIGINT', () => gracefulShutdown('SIGINT'));
+
+  autoSeed().then(() => {
+    server.listen(port, () => {
+      logger.info(`Enterprise PrintGo backend running at http://localhost:${port}`);
+    });
   });
-});
+}
+
+module.exports = {
+  app,
+  server,
+  io,
+  gracefulShutdown,
+  setShuttingDownForTest: (val) => { isShuttingDown = Boolean(val); },
+  getShuttingDown,
+};

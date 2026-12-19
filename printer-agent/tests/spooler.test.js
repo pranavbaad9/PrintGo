@@ -166,6 +166,25 @@ describe('SpoolerMonitor', () => {
       expect(mockSocket.emit).toHaveBeenCalledWith('print_physical_error', { jobId: 'jobcups1', error: 'Paper Jam' });
       expect(mockExecFile).toHaveBeenCalledWith('cancel', ['HP_LaserJet_Pi'], expect.any(Function));
     });
+
+    it('should invoke onFinish callback exactly once when spooler finishes or faults', () => {
+      const jobId = 'jobcb1';
+      const onFinish = jest.fn();
+      let polls = 0;
+
+      mockExecFile.mockImplementation((cmd, args, callback) => {
+        polls++;
+        if (polls === 1) callback(null, JSON.stringify({ DocumentName: jobId, JobStatus: 'Printing' }));
+        else callback(null, '');
+      });
+
+      monitor.startPollingJob(jobId, 'temp.pdf', mockSocket, onFinish);
+      jest.advanceTimersByTime(1000);
+      expect(onFinish).not.toHaveBeenCalled();
+
+      jest.advanceTimersByTime(1000);
+      expect(onFinish).toHaveBeenCalledTimes(1);
+    });
   });
 
   describe('Security Helpers (SSRF & Range Sanitization)', () => {

@@ -84,4 +84,17 @@ const handleUpload = async (req, res, next) => {
   }
 };
 
-module.exports = { handleUpload };
+const closeUploadQueues = async () => {
+  const closers = [];
+  if (sharedQueueEvents) {
+    closers.push(sharedQueueEvents.close().catch(() => {}));
+    sharedQueueEvents = null;
+  }
+  if (uploadQueue) {
+    closers.push(uploadQueue.close().catch(() => {}));
+    uploadQueue = null;
+  }
+  await Promise.all(closers);
+};
+
+module.exports = { handleUpload, closeUploadQueues };

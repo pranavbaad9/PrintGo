@@ -18,6 +18,7 @@ try {
 }
 
 let globalIo = null;
+let printWorker = null;
 
 const processJob = async (shortId) => {
   try {
@@ -94,6 +95,7 @@ const initWorker = (io) => {
       console.error(`Job ${job.id} failed with error ${err.message}`);
     });
     worker.on('error', () => {});
+    printWorker = worker;
     return worker;
   } catch(e) {
     useRedis = false;
@@ -156,10 +158,11 @@ const calculateEstimatedWaitTime = async (shortId) => {
   }
 };
 
-// Cleanup abandoned jobs and stuck PRINTING jobs every 15 minutes
-setInterval(async () => {
+// Cleanup abandoned jobs, orphaned uploads, and stuck PRINTING jobs every 15 minutes
+const runCleanupCycle = async () => {
   try {
     const oneHourAgo = new Date(Date.now() - 3600000);
+    const twoHoursAgo = new Date(Date.now() - 2 * 3600000);
     const fifteenMinsAgo = new Date(Date.now() - 15 * 60000);
     const { deleteFile } = require('../utils/storage');
 
@@ -188,7 +191,24 @@ setInterval(async () => {
       console.log(`🧹 Cleaned up ${result.count} abandoned jobs from database.`);
     }
 
-    // 2. P3-004: Fail and refund stuck PRINTING jobs (Agent crash recovery)
+    // 2. Delete orphaned Documents (uploaded in Step 1 but abandoned before PrintJob creation)
+    const orphanedDocs = await prisma.document.findMany({
+      where: {
+        createdAt: { lt: twoHoursAgo },
+        printJobs: { none: {} }
+      }
+    });
+    if (orphanedDocs.length > 0) {
+      for (const doc of orphanedDocs) {
+        if (doc.filename) await deleteFile(doc.filename);
+      }
+      await prisma.document.deleteMany({
+        where: { id: { in: orphanedDocs.map((d) => d.id) } }
+      });
+      console.log(`🧹 Cleaned up ${orphanedDocs.length} orphaned documents.`);
+    }
+
+    // 3. P3-004: Fail and refund stuck PRINTING jobs (Agent crash recovery)
     const stuckJobs = await prisma.printJob.findMany({
       where: {
         status: 'PRINTING',
@@ -214,7 +234,7 @@ setInterval(async () => {
       }
     }
 
-    // 3. Delete files for COMPLETED, FAILED, and REFUNDED jobs older than 1 hour
+    // 4. Delete files for COMPLETED, FAILED, and REFUNDED jobs older than 1 hour
     const oldFinishedJobs = await prisma.printJob.findMany({
       where: {
         status: { in: ['COMPLETED', 'FAILED', 'REFUNDED'] },
@@ -237,10 +257,31 @@ setInterval(async () => {
   } catch (error) {
     console.error('Error during cleanup:', error);
   }
-}, 15 * 60 * 1000).unref();
+};
+
+const cleanupInterval = setInterval(runCleanupCycle, 15 * 60 * 1000);
+if (typeof cleanupInterval.unref === 'function') {
+  cleanupInterval.unref();
+}
+
+const shutdownPrintQueue = async () => {
+  clearInterval(cleanupInterval);
+  const closers = [];
+  if (printWorker) {
+    closers.push(printWorker.close().catch(() => {}));
+    printWorker = null;
+  }
+  if (printQueue) {
+    closers.push(printQueue.close().catch(() => {}));
+    printQueue = null;
+  }
+  await Promise.all(closers);
+};
 
 module.exports = {
   startPrintingProcess,
   calculateEstimatedWaitTime,
-  initWorker
+  initWorker,
+  runCleanupCycle,
+  shutdownPrintQueue
 };

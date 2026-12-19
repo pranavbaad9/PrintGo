@@ -129,10 +129,16 @@ if (fs.existsSync(pubKeyPath) && fs.existsSync(privKeyPath)) {
 
 const socket = io(BACKEND_URL, {
   transports: ['websocket'],
+  reconnection: true,
+  reconnectionDelay: 1000,
+  reconnectionDelayMax: 15000,
+  reconnectionAttempts: Infinity,
+  timeout: 15000,
   auth: { machineKey: MACHINE_KEY }
 });
 
 const spoolerMonitor = new SpoolerMonitor({ execFile, printerName: PRINTER_NAME });
+const activeJobs = new Set();
 
 let statusInterval = null;
 socket.on('connect', () => {
@@ -180,6 +186,12 @@ socket.on('physical_print_job', async (jobData) => {
     return;
   }
 
+  if (activeJobs.has(jobData.jobId)) {
+    console.log(`⚠️  Ignoring duplicate print dispatch for in-flight job ${jobData.jobId}`);
+    return;
+  }
+  activeJobs.add(jobData.jobId);
+
   console.log(`\n======================================================`);
   console.log(`📥 NEW PRINT JOB RECEIVED! [Job ID: ${jobData.jobId}]`);
   console.log(`📄 Document: ${jobData.originalName}`);
@@ -187,6 +199,7 @@ socket.on('physical_print_job', async (jobData) => {
 
   if (!isTrustedDownloadUrl(jobData.fileUrl, BACKEND_URL)) {
     console.error(`❌ REJECTED Job ${jobData.jobId}: Untrusted fileUrl (${jobData.fileUrl})`);
+    activeJobs.delete(jobData.jobId);
     socket.emit('print_spooler_error', { jobId: jobData.jobId, error: 'Untrusted file URL rejected' });
     return;
   }
@@ -342,12 +355,13 @@ socket.on('physical_print_job', async (jobData) => {
 
       console.log(`🖨️  SUCCESS: Job ${jobData.jobId} sent to Print Spooler!`);
       socket.emit('print_spooler_success', { jobId: jobData.jobId });
-      spoolerMonitor.startPollingJob(jobData.jobId, printFilePath, socket);
+      spoolerMonitor.startPollingJob(jobData.jobId, printFilePath, socket, () => activeJobs.delete(jobData.jobId));
     } else {
-      spoolerMonitor.startPollingJob(jobData.jobId, printFilePath, socket);
+      spoolerMonitor.startPollingJob(jobData.jobId, printFilePath, socket, () => activeJobs.delete(jobData.jobId));
     }
   } catch (error) {
     console.error(`❌ ERROR processing Job ${jobData.jobId}:`, error.message);
+    activeJobs.delete(jobData.jobId);
     socket.emit('print_spooler_error', { jobId: jobData.jobId, error: error.message });
     safeUnlink(localFilePath);
     if (printFilePath !== localFilePath) safeUnlink(printFilePath);
@@ -355,15 +369,27 @@ socket.on('physical_print_job', async (jobData) => {
 });
 
 // Send heartbeat every 30 seconds to keep machine online status active
-setInterval(() => {
-  socket.emit('heartbeat');
+const heartbeatInterval = setInterval(() => {
+  if (socket.connected) socket.emit('heartbeat');
 }, 30000);
 
 // Keep-Alive ping for hosted cloud API
-setInterval(async () => {
+const keepAliveInterval = setInterval(async () => {
   try {
     await axios.get(`${BACKEND_URL}/api/health`, { timeout: 8000 });
   } catch (error) {
     console.error(`⚠️  Keep-Alive ping failed: ${error.message}`);
   }
 }, 10 * 60 * 1000);
+
+const shutdownAgent = (signal) => {
+  console.log(`\n🛑 Received ${signal}, shutting down PrintGo printer agent cleanly...`);
+  if (statusInterval) clearInterval(statusInterval);
+  clearInterval(heartbeatInterval);
+  clearInterval(keepAliveInterval);
+  socket.close();
+  process.exit(0);
+};
+
+process.on('SIGTERM', () => shutdownAgent('SIGTERM'));
+process.on('SIGINT', () => shutdownAgent('SIGINT'));

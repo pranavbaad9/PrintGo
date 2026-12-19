@@ -1,24 +1,24 @@
-FROM node:18-alpine
+FROM node:20-alpine
 
-# Create app directory
 WORKDIR /app
 
-# Install dependencies required for Prisma and pdf parsing
-RUN apk add --no-cache openssl openssl-dev libc6-compat
+# Runtime dependencies required by Prisma
+RUN apk add --no-cache openssl libc6-compat
 
-# Install app dependencies
 COPY package*.json ./
-RUN npm ci
+RUN npm ci --omit=dev && npm cache clean --force
 
-# Copy prisma schema first to install prisma client
 COPY prisma ./prisma/
 RUN npx prisma generate
 
-# Copy source code
 COPY . .
 
-# Expose port
+RUN mkdir -p /app/uploads /app/logs && chown -R node:node /app
+USER node
+
 EXPOSE 5000
 
-# Start script that runs migrations then starts server
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD node -e "fetch('http://127.0.0.1:5000/api/health').then((r) => process.exit(r.ok ? 0 : 1)).catch(() => process.exit(1))"
+
 CMD ["sh", "-c", "npx prisma db push && npm start"]

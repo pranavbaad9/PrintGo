@@ -12,23 +12,42 @@ jest.mock('../src/utils/prisma', () => ({
     findUnique: jest.fn(),
     update: jest.fn(),
     findMany: jest.fn(),
+    deleteMany: jest.fn(),
+  },
+  document: {
+    findMany: jest.fn(),
+    deleteMany: jest.fn(),
+    update: jest.fn(),
   },
   payment: {
     findUnique: jest.fn(),
     update: jest.fn(),
   },
+  $queryRaw: jest.fn(),
   $transaction: jest.fn(),
   $disconnect: jest.fn(),
 }));
 
+jest.mock('../src/utils/storage', () => {
+  const actual = jest.requireActual('../src/utils/storage');
+  return {
+    ...actual,
+    deleteFile: jest.fn().mockResolvedValue(),
+  };
+});
+
 const mockPrisma = require('../src/utils/prisma');
+const storage = require('../src/utils/storage');
 const { isTrustedFileUrl, signFileToken, verifyFileToken } = require('../src/utils/fileToken');
 const { calculatePrice } = require('../src/services/pricing.service');
 const { isValidJobTransition } = require('../src/utils/stateMachine');
 const jobsService = require('../src/modules/jobs/jobs.service');
 const jobsController = require('../src/modules/jobs/jobs.controller');
+const machinesController = require('../src/modules/machines/machines.controller');
 const paymentsRoutes = require('../src/modules/payments/payments.routes');
+const { runCleanupCycle, shutdownPrintQueue } = require('../src/services/queueService');
 const { errorHandler } = require('../src/middlewares/error');
+const { app: serverApp, setShuttingDownForTest, gracefulShutdown } = require('../src/server');
 
 describe('Technical Hardening Security & Reliability Suite', () => {
   afterEach(() => {
@@ -302,6 +321,82 @@ describe('Technical Hardening Security & Reliability Suite', () => {
         SEED_MACHINE_LOCATION: 'Block A',
       });
       expect(seeded).toEqual({ seeded: true, machineId: 'm-new' });
+    });
+  });
+
+  describe('Infrastructure Reliability: Health, Drain, OTA & Orphan Cleanup', () => {
+    afterAll(async () => {
+      setShuttingDownForTest(false);
+      await shutdownPrintQueue();
+      await gracefulShutdown('TEST');
+    });
+
+    it('reports 200 ok when DB is healthy, 503 degraded on DB failure, and 503 draining during shutdown', async () => {
+      setShuttingDownForTest(false);
+      mockPrisma.$queryRaw.mockResolvedValueOnce([{ '?column?': 1 }]);
+      const okRes = await request(serverApp).get('/api/health');
+      expect(okRes.statusCode).toBe(200);
+      expect(okRes.body).toEqual(
+        expect.objectContaining({
+          status: 'ok',
+          db: 'connected',
+          redis: 'fallback',
+        })
+      );
+
+      mockPrisma.$queryRaw.mockRejectedValueOnce(new Error('Connection refused'));
+      const degradedRes = await request(serverApp).get('/api/health');
+      expect(degradedRes.statusCode).toBe(503);
+      expect(degradedRes.body.status).toBe('degraded');
+
+      setShuttingDownForTest(true);
+      const drainingRes = await request(serverApp).get('/api/health');
+      expect(drainingRes.statusCode).toBe(503);
+      expect(drainingRes.body.status).toBe('draining');
+      setShuttingDownForTest(false);
+    });
+
+    it('rejects unpinned or non-SHA OTA versions and serves valid 40-char commit hashes', async () => {
+      const origPin = process.env.AGENT_PINNED_HASH;
+      const makeRes = () => ({ status: jest.fn().mockReturnThis(), json: jest.fn() });
+
+      delete process.env.AGENT_PINNED_HASH;
+      const resUnset = makeRes();
+      await machinesController.getAgentVersion({}, resUnset, jest.fn());
+      expect(resUnset.status).toHaveBeenCalledWith(503);
+
+      process.env.AGENT_PINNED_HASH = 'main';
+      const resBad = makeRes();
+      await machinesController.getAgentVersion({}, resBad, jest.fn());
+      expect(resBad.status).toHaveBeenCalledWith(503);
+
+      const sha = 'a'.repeat(40);
+      process.env.AGENT_PINNED_HASH = sha;
+      const resOk = makeRes();
+      await machinesController.getAgentVersion({}, resOk, jest.fn());
+      expect(resOk.json).toHaveBeenCalledWith({ success: true, hash: sha });
+
+      if (origPin === undefined) delete process.env.AGENT_PINNED_HASH;
+      else process.env.AGENT_PINNED_HASH = origPin;
+    });
+
+    it('cleans up orphaned Step-1 uploaded documents after 2 hours', async () => {
+      mockPrisma.printJob.findMany
+        .mockResolvedValueOnce([]) // abandonedJobs
+        .mockResolvedValueOnce([]) // stuckJobs
+        .mockResolvedValueOnce([]); // oldFinishedJobs
+      mockPrisma.printJob.deleteMany.mockResolvedValue({ count: 0 });
+      mockPrisma.document.findMany.mockResolvedValueOnce([
+        { id: 'doc-orphan-1', filename: 'https://printgo-ssoi.onrender.com/uploads/orphan.pdf' },
+      ]);
+      mockPrisma.document.deleteMany.mockResolvedValueOnce({ count: 1 });
+
+      await runCleanupCycle();
+
+      expect(storage.deleteFile).toHaveBeenCalledWith('https://printgo-ssoi.onrender.com/uploads/orphan.pdf');
+      expect(mockPrisma.document.deleteMany).toHaveBeenCalledWith({
+        where: { id: { in: ['doc-orphan-1'] } },
+      });
     });
   });
 });
