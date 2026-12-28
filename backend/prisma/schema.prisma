@@ -273,7 +273,8 @@ model PrinterStatus {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
-  @@index([machineId])
+  @@index([machineId, timestamp])
+  @@index([timestamp])
 }
 
 model Notification {

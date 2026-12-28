@@ -158,12 +158,17 @@ const calculateEstimatedWaitTime = async (shortId) => {
   }
 };
 
-// Cleanup abandoned jobs, orphaned uploads, and stuck PRINTING jobs every 15 minutes
+// Cleanup abandoned jobs, orphaned uploads, stuck PRINTING jobs, and stale telemetry every 15 minutes
 const runCleanupCycle = async () => {
   try {
     const oneHourAgo = new Date(Date.now() - 3600000);
     const twoHoursAgo = new Date(Date.now() - 2 * 3600000);
     const fifteenMinsAgo = new Date(Date.now() - 15 * 60000);
+    const parsedRetentionHours = Number(process.env.PRINTER_STATUS_RETENTION_HOURS);
+    const statusRetentionHours = Number.isFinite(parsedRetentionHours) && parsedRetentionHours >= 1
+      ? parsedRetentionHours
+      : 24;
+    const statusCutoff = new Date(Date.now() - statusRetentionHours * 3600000);
     const { deleteFile } = require('../utils/storage');
 
     // 1. Delete abandoned PENDING_PAYMENT jobs
@@ -252,6 +257,18 @@ const runCleanupCycle = async () => {
           data: { filename: null, originalName: 'File deleted (retention period ended)' }
         });
         console.log(`🧹 Deleted stale file for job ${job.shortId}.`);
+      }
+    }
+
+    // 5. Prune old PrinterStatus telemetry rows to prevent unbounded growth across kiosk fleets
+    if (prisma.printerStatus?.deleteMany) {
+      const prunedStatuses = await prisma.printerStatus.deleteMany({
+        where: {
+          timestamp: { lt: statusCutoff }
+        }
+      });
+      if (prunedStatuses.count > 0) {
+        console.log(`🧹 Pruned ${prunedStatuses.count} stale PrinterStatus rows (older than ${statusRetentionHours}h).`);
       }
     }
   } catch (error) {

@@ -23,6 +23,9 @@ jest.mock('../src/utils/prisma', () => ({
     findUnique: jest.fn(),
     update: jest.fn(),
   },
+  printerStatus: {
+    deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
+  },
   $queryRaw: jest.fn(),
   $transaction: jest.fn(),
   $disconnect: jest.fn(),
@@ -397,6 +400,36 @@ describe('Technical Hardening Security & Reliability Suite', () => {
       expect(mockPrisma.document.deleteMany).toHaveBeenCalledWith({
         where: { id: { in: ['doc-orphan-1'] } },
       });
+    });
+
+    it('prunes PrinterStatus telemetry rows older than the retention cutoff during cleanup', async () => {
+      const nowSpy = jest.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000);
+      const origRetention = process.env.PRINTER_STATUS_RETENTION_HOURS;
+
+      mockPrisma.printJob.findMany
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([])
+        .mockResolvedValueOnce([]);
+      mockPrisma.printJob.deleteMany.mockResolvedValue({ count: 0 });
+      mockPrisma.document.findMany.mockResolvedValue([]);
+      mockPrisma.printerStatus.deleteMany.mockResolvedValue({ count: 120 });
+
+      delete process.env.PRINTER_STATUS_RETENTION_HOURS;
+      await runCleanupCycle();
+      expect(mockPrisma.printerStatus.deleteMany).toHaveBeenCalledWith({
+        where: { timestamp: { lt: new Date(1_700_000_000_000 - 24 * 3600000) } },
+      });
+
+      mockPrisma.printerStatus.deleteMany.mockClear();
+      process.env.PRINTER_STATUS_RETENTION_HOURS = '48';
+      await runCleanupCycle();
+      expect(mockPrisma.printerStatus.deleteMany).toHaveBeenCalledWith({
+        where: { timestamp: { lt: new Date(1_700_000_000_000 - 48 * 3600000) } },
+      });
+
+      if (origRetention === undefined) delete process.env.PRINTER_STATUS_RETENTION_HOURS;
+      else process.env.PRINTER_STATUS_RETENTION_HOURS = origRetention;
+      nowSpy.mockRestore();
     });
 
     it('resolves multi-domain CORS origins and custom S3/R2 file hosts without Render/Vercel lock-in', () => {
