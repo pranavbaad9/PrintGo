@@ -50,7 +50,7 @@ const machinesController = require('../src/modules/machines/machines.controller'
 const paymentsRoutes = require('../src/modules/payments/payments.routes');
 const { runCleanupCycle, shutdownPrintQueue } = require('../src/services/queueService');
 const { errorHandler } = require('../src/middlewares/error');
-const { app: serverApp, setShuttingDownForTest, gracefulShutdown } = require('../src/server');
+const { app: serverApp, setShuttingDownForTest, gracefulShutdown, resolveUploadRateLimitKey } = require('../src/server');
 
 describe('Technical Hardening Security & Reliability Suite', () => {
   afterEach(() => {
@@ -430,6 +430,45 @@ describe('Technical Hardening Security & Reliability Suite', () => {
       if (origRetention === undefined) delete process.env.PRINTER_STATUS_RETENTION_HOURS;
       else process.env.PRINTER_STATUS_RETENTION_HOURS = origRetention;
       nowSpy.mockRestore();
+    });
+
+    it('isolates upload rate-limit keys per verified session on shared campus NAT IPs', () => {
+      const sessionTokenA = jwt.sign(
+        { type: 'session', sessionId: 'sess-alpha', machineId: 'm-1' },
+        process.env.JWT_SECRET,
+        { expiresIn: '15m' }
+      );
+      const sessionTokenB = jwt.sign(
+        { type: 'session', sessionId: 'sess-beta', machineId: 'm-1' },
+        process.env.JWT_SECRET,
+        { expiresIn: '15m' }
+      );
+      const userToken = jwt.sign(
+        { id: 'admin-42', role: 'SUPERADMIN' },
+        process.env.JWT_SECRET,
+        { expiresIn: '15m' }
+      );
+
+      expect(resolveUploadRateLimitKey({
+        ip: '203.0.113.10',
+        headers: { authorization: `Bearer ${sessionTokenA}` },
+      })).toBe('session:sess-alpha');
+
+      expect(resolveUploadRateLimitKey({
+        ip: '203.0.113.10',
+        headers: { authorization: `Bearer ${sessionTokenB}` },
+      })).toBe('session:sess-beta');
+
+      expect(resolveUploadRateLimitKey({
+        ip: '203.0.113.10',
+        cookies: { jwt: userToken },
+        headers: {},
+      })).toBe('user:admin-42');
+
+      expect(resolveUploadRateLimitKey({
+        ip: '203.0.113.10',
+        headers: { authorization: 'Bearer invalid.jwt.token' },
+      })).toBe('ip:203.0.113.10');
     });
 
     it('resolves multi-domain CORS origins and custom S3/R2 file hosts without Render/Vercel lock-in', () => {

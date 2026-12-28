@@ -3,6 +3,8 @@ const express = require('express');
 const cors = require('cors');
 const helmet = require('helmet');
 const rateLimit = require('express-rate-limit');
+const { ipKeyGenerator } = rateLimit;
+const jwt = require('jsonwebtoken');
 const cookieParser = require('cookie-parser');
 const path = require('path');
 const fs = require('fs');
@@ -102,10 +104,35 @@ const loginLimiter = rateLimit({
   message: { success: false, message: 'Too many login attempts, please wait 15 minutes.' }
 });
 
-// Upload limiter to prevent disk/S3 flooding
+// Key upload throttling by verified session/user when available so shared campus NAT IPs don't collide
+const resolveUploadRateLimitKey = (req) => {
+  try {
+    let token = req.cookies?.jwt;
+    if (!token && req.headers?.authorization?.startsWith('Bearer ')) {
+      token = req.headers.authorization.split(' ')[1];
+    }
+    if (token && process.env.JWT_SECRET) {
+      const decoded = jwt.verify(token, process.env.JWT_SECRET);
+      if (decoded?.type === 'session' && decoded.sessionId) {
+        return `session:${decoded.sessionId}`;
+      }
+      if (decoded?.id) {
+        return `user:${decoded.id}`;
+      }
+    }
+  } catch {
+    // Fall back to normalized IP on missing/invalid/expired tokens
+  }
+  return `ip:${ipKeyGenerator(req.ip || '127.0.0.1')}`;
+};
+
+// Upload limiter to prevent disk/S3 flooding per session (or IP fallback)
+const parsedUploadLimit = Number(process.env.UPLOAD_RATE_LIMIT_MAX);
+const uploadLimitMax = Number.isFinite(parsedUploadLimit) && parsedUploadLimit >= 1 ? parsedUploadLimit : 60;
 const uploadLimiter = rateLimit({
   windowMs: 15 * 60 * 1000,
-  max: 60,
+  max: uploadLimitMax,
+  keyGenerator: resolveUploadRateLimitKey,
   standardHeaders: true,
   legacyHeaders: false,
   message: { success: false, message: 'Upload rate limit exceeded, please wait.' }
@@ -292,6 +319,7 @@ module.exports = {
   server,
   io,
   gracefulShutdown,
+  resolveUploadRateLimitKey,
   setShuttingDownForTest: (val) => { isShuttingDown = Boolean(val); },
   getShuttingDown,
 };
