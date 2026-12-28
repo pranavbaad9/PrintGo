@@ -1,0 +1,244 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: PrintGo production single-node Docker Compose EC2 stack in ap-south-1 with encrypted gp3 storage, Elastic IP, SSM access, least-privilege S3 instance profile, and budget alert.
+
+Parameters:
+  EnvironmentName:
+    Type: String
+    Default: production
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+    Description: Target VPC ID for PrintGo EC2 instance
+  SubnetId:
+    Type: AWS::EC2::Subnet::Id
+    Description: Public subnet ID for PrintGo EC2 instance
+  InstanceType:
+    Type: String
+    Default: t3.small
+    AllowedValues:
+      - t3.small
+      - t3.medium
+  VolumeSizeGb:
+    Type: Number
+    Default: 30
+    MinValue: 20
+    MaxValue: 200
+  UbuntuAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id
+  DocumentsBucketName:
+    Type: String
+    Default: printgo-production-documents-ap-south-1
+    Description: Existing S3 bucket in ap-south-1 for uploads and backups
+  BudgetEmail:
+    Type: String
+    Default: Pranavbaad9@gmail.com
+    Description: Email address for monthly AWS cost alerts
+  MonthlyBudgetLimitUsd:
+    Type: Number
+    Default: 25
+    MinValue: 5
+
+Resources:
+  PrintGoSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: !Sub printgo-${EnvironmentName}-web-sg
+      GroupDescription: Allow HTTP and HTTPS traffic for Caddy reverse proxy only (SSM used instead of SSH)
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+          Description: ACME HTTP validation and redirect to HTTPS
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+          Description: HTTPS web, API, and WSS kiosk traffic via Caddy
+      Tags:
+        - Key: Name
+          Value: !Sub printgo-${EnvironmentName}-web-sg
+        - Key: Project
+          Value: PrintGo
+        - Key: Environment
+          Value: !Ref EnvironmentName
+
+  PrintGoInstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub printgo-${EnvironmentName}-ec2-role
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+      Policies:
+        - PolicyName: PrintGoDocumentsBucketAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ListDocumentsBucket
+                Effect: Allow
+                Action:
+                  - s3:ListBucket
+                  - s3:GetBucketLocation
+                Resource: !Sub arn:aws:s3:::${DocumentsBucketName}
+              - Sid: ReadWriteDeleteDocumentObjects
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:DeleteObject
+                Resource: !Sub arn:aws:s3:::${DocumentsBucketName}/*
+      Tags:
+        - Key: Project
+          Value: PrintGo
+        - Key: Environment
+          Value: !Ref EnvironmentName
+
+  PrintGoInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      InstanceProfileName: !Sub printgo-${EnvironmentName}-ec2-profile
+      Roles:
+        - !Ref PrintGoInstanceRole
+
+  PrintGoInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref UbuntuAmiId
+      InstanceType: !Ref InstanceType
+      IamInstanceProfile: !Ref PrintGoInstanceProfile
+      DisableApiTermination: true
+      EbsOptimized: true
+      MetadataOptions:
+        HttpEndpoint: enabled
+        HttpTokens: required
+        HttpPutResponseHopLimit: 2
+      NetworkInterfaces:
+        - DeviceIndex: '0'
+          SubnetId: !Ref SubnetId
+          AssociatePublicIpAddress: true
+          GroupSet:
+            - !Ref PrintGoSecurityGroup
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs:
+            VolumeSize: !Ref VolumeSizeGb
+            VolumeType: gp3
+            Encrypted: true
+            DeleteOnTermination: false
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euo pipefail
+          exec > /var/log/printgo-bootstrap.log 2>&1
+
+          # Configure 2 GB swap so 2 GB RAM t3.small builds Docker/Vite images cleanly
+          if [ ! -f /swapfile ]; then
+            fallocate -l 2G /swapfile
+            chmod 600 /swapfile
+            mkswap /swapfile
+            swapon /swapfile
+            echo '/swapfile none swap sw 0 0' >> /etc/fstab
+            sysctl -w vm.swappiness=10
+            echo 'vm.swappiness=10' >> /etc/sysctl.conf
+          fi
+
+          apt-get update -y
+          apt-get install -y ca-certificates curl gnupg git unzip jq
+
+          # Install Docker Engine + Compose v2 plugin from official Docker apt repository
+          install -m 0755 -d /etc/apt/keyrings
+          curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+          chmod a+r /etc/apt/keyrings/docker.asc
+          echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" > /etc/apt/sources.list.d/docker.list
+          apt-get update -y
+          apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+          systemctl enable --now docker
+
+          # Ensure SSM agent is running for keyless shell access
+          systemctl enable --now snap.amazon-ssm-agent.amazon-ssm-agent || true
+
+          # Prepare PrintGo deployment directory (keep backups outside repo dir so git clone succeeds)
+          mkdir -p /opt/printgo-backups
+          if [ ! -d /opt/printgo/.git ]; then
+            git clone https://github.com/pranavbaad9/PrintGo.git /opt/printgo || echo "Repo is private or unreachable; transfer code via SSM or deploy key."
+          fi
+
+          echo "PrintGo bootstrap completed cleanly."
+      Tags:
+        - Key: Name
+          Value: !Sub printgo-${EnvironmentName}-app
+        - Key: Project
+          Value: PrintGo
+        - Key: Environment
+          Value: !Ref EnvironmentName
+
+  PrintGoElasticIp:
+    Type: AWS::EC2::EIP
+    Properties:
+      Domain: vpc
+      Tags:
+        - Key: Name
+          Value: !Sub printgo-${EnvironmentName}-eip
+        - Key: Project
+          Value: PrintGo
+        - Key: Environment
+          Value: !Ref EnvironmentName
+
+  PrintGoElasticIpAssoc:
+    Type: AWS::EC2::EIPAssociation
+    Properties:
+      AllocationId: !GetAtt PrintGoElasticIp.AllocationId
+      InstanceId: !Ref PrintGoInstance
+
+  PrintGoMonthlyBudget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: !Sub printgo-${EnvironmentName}-monthly-budget
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit:
+          Amount: !Ref MonthlyBudgetLimitUsd
+          Unit: USD
+      NotificationsWithSubscribers:
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 80
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address: !Ref BudgetEmail
+        - Notification:
+            NotificationType: FORECASTED
+            ComparisonOperator: GREATER_THAN
+            Threshold: 100
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address: !Ref BudgetEmail
+
+Outputs:
+  InstanceId:
+    Description: EC2 Instance ID for SSM Session Manager access
+    Value: !Ref PrintGoInstance
+  PublicIp:
+    Description: Static Elastic IP to point app, admin, and api DNS A records to
+    Value: !Ref PrintGoElasticIp
+  SecurityGroupId:
+    Description: Web Security Group ID
+    Value: !Ref PrintGoSecurityGroup
+  InstanceProfileArn:
+    Description: IAM Instance Profile ARN attached to the EC2 host
+    Value: !GetAtt PrintGoInstanceProfile.Arn
+  SsmStartSessionCommand:
+    Description: Command to connect without SSH port 22
+    Value: !Sub aws ssm start-session --target ${PrintGoInstance} --region ap-south-1
