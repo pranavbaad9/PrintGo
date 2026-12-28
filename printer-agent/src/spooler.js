@@ -2,7 +2,7 @@ const os = require('os');
 const fs = require('fs');
 const { isValidPrinterName, isValidJobId } = require('./security');
 
-const isWin = os.platform() === 'win32';
+const isWindows = () => os.platform() === 'win32';
 
 class SpoolerMonitor {
   constructor({ execFile, printerName }) {
@@ -16,7 +16,7 @@ class SpoolerMonitor {
   checkPrinterStatus(socket) {
     if (!this.printerName || this.printerName === 'SimulationMode') return;
 
-    if (isWin) {
+    if (isWindows()) {
       this.execFile('powershell.exe', ['-Command', `Get-WmiObject -Class Win32_Printer -Filter "Name='${this.printerName}'" | Select-Object PrinterStatus, ExtendedPrinterStatus, ErrorState`], (error, stdout) => {
         if (error) {
           console.error(`Error querying printer status: ${error.message}`);
@@ -121,14 +121,14 @@ class SpoolerMonitor {
       checkAttempts++;
       if (checkAttempts > maxAttempts) {
         console.error(`⚠️  Spooler monitoring timed out for Job ${jobId}. Emitting physical error.`);
-        if (!isWin) {
+        if (!isWindows()) {
           this.execFile('cancel', [this.printerName], () => {});
         }
         finishJob(pollSpooler, 'print_physical_error', { jobId, error: 'Spooler Timeout' });
         return;
       }
 
-      if (isWin) {
+      if (isWindows()) {
         this.execFile('powershell.exe', ['-Command', `Get-PrintJob -PrinterName '${this.printerName}' | Select-Object DocumentName, JobStatus | ConvertTo-Json`], (error, stdout) => {
           if (error) return;
           if (!stdout || stdout.trim() === '') {

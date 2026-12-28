@@ -1,4 +1,5 @@
 const fs = require('fs');
+const os = require('os');
 const SpoolerMonitor = require('../src/spooler');
 
 jest.mock('fs');
@@ -10,6 +11,7 @@ describe('SpoolerMonitor', () => {
   let monitor;
 
   beforeEach(() => {
+    jest.spyOn(os, 'platform').mockReturnValue('win32');
     mockExecFile = jest.fn();
     mockSocket = {
       emit: jest.fn()
@@ -22,6 +24,10 @@ describe('SpoolerMonitor', () => {
     
     fs.existsSync.mockReturnValue(true);
     fs.unlinkSync.mockClear();
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
   });
 
   describe('checkPrinterStatus', () => {
@@ -138,13 +144,8 @@ describe('SpoolerMonitor', () => {
     });
 
     it('should detect Linux CUPS Paper Jam during polling and cancel queued job', () => {
-      jest.resetModules();
-      jest.doMock('os', () => ({
-        ...jest.requireActual('os'),
-        platform: () => 'linux',
-      }));
-      const LinuxSpoolerMonitor = require('../src/spooler');
-      const linuxMonitor = new LinuxSpoolerMonitor({
+      os.platform.mockReturnValue('linux');
+      const linuxMonitor = new SpoolerMonitor({
         execFile: mockExecFile,
         printerName: 'HP_LaserJet_Pi'
       });
