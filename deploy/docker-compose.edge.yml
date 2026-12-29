@@ -1,0 +1,36 @@
+# Override for running PrintGo Kiosk behind the shared host edge Caddy proxy
+# Usage:
+#   docker compose --env-file .env -f docker-compose.prod.yml -f docker-compose.edge.yml up -d --build
+
+services:
+  backend:
+    environment:
+      NODE_OPTIONS: --max-old-space-size=384
+    networks:
+      default: {}
+      edge:
+        aliases:
+          - kiosk-backend
+
+  frontend:
+    networks:
+      default: {}
+      edge:
+        aliases:
+          - kiosk-frontend
+
+  superadmin:
+    networks:
+      default: {}
+      edge:
+        aliases:
+          - kiosk-superadmin
+
+  caddy:
+    profiles:
+      - standalone-caddy
+
+networks:
+  edge:
+    external: true
+    name: printgo-edge

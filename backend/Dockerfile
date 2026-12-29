@@ -2,11 +2,14 @@ FROM node:20-alpine
 
 WORKDIR /app
 
-# Runtime dependencies required by Prisma
+# Runtime and temporary build dependencies for native modules (bcrypt, sentry profiler) on arm64/amd64 Alpine
 RUN apk add --no-cache openssl libc6-compat
 
 COPY package*.json ./
-RUN npm ci --omit=dev && npm cache clean --force
+RUN apk add --no-cache --virtual .build-deps python3 make g++ \
+  && npm ci --omit=dev \
+  && npm cache clean --force \
+  && apk del .build-deps
 
 COPY prisma ./prisma/
 RUN npx prisma generate

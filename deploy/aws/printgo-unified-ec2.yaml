@@ -1,0 +1,265 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Unified PrintGo Kiosk and Shop Software single-node Docker Compose EC2 stack in ap-south-1 with encrypted gp3 storage, Elastic IP, SSM access, least-privilege S3 instance profile, and budget alert.
+
+Parameters:
+  EnvironmentName:
+    Type: String
+    Default: production
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+    Description: Target VPC ID for unified PrintGo EC2 instance
+  SubnetId:
+    Type: AWS::EC2::Subnet::Id
+    Description: Public subnet ID for unified PrintGo EC2 instance
+  InstanceType:
+    Type: String
+    Default: t3a.small
+    AllowedValues:
+      - t3a.small
+      - t3a.medium
+      - t3.small
+      - t3.medium
+  VolumeSizeGb:
+    Type: Number
+    Default: 40
+    MinValue: 30
+    MaxValue: 200
+  UbuntuAmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id
+  KioskDocumentsBucketName:
+    Type: String
+    Default: printgo-production-documents-ap-south-1
+    Description: Existing S3 bucket in ap-south-1 for Kiosk uploads and backups
+  ShopBackupsBucketName:
+    Type: String
+    Default: printgo-shop-backups-836550977306-ap-south-1-an
+    Description: Existing S3 bucket in ap-south-1 for Shop backups
+  BudgetEmail:
+    Type: String
+    Default: Pranavbaad9@gmail.com
+    Description: Email address for monthly AWS cost alerts
+  MonthlyBudgetLimitUsd:
+    Type: Number
+    Default: 25
+    MinValue: 5
+
+Resources:
+  PrintGoUnifiedSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupName: !Sub printgo-unified-${EnvironmentName}-web-sg
+      GroupDescription: Allow HTTP and HTTPS traffic for shared Caddy reverse proxy only (SSM used instead of SSH)
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+          Description: ACME HTTP validation and redirect to HTTPS
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+          Description: HTTPS web, API, and WSS traffic via shared Caddy proxy
+      Tags:
+        - Key: Name
+          Value: !Sub printgo-unified-${EnvironmentName}-web-sg
+        - Key: Project
+          Value: PrintGo-Platform
+        - Key: Environment
+          Value: !Ref EnvironmentName
+
+  PrintGoUnifiedInstanceRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub printgo-unified-${EnvironmentName}-ec2-role
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore
+      Policies:
+        - PolicyName: PrintGoUnifiedS3BucketsAccess
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Sid: ListKioskAndShopBuckets
+                Effect: Allow
+                Action:
+                  - s3:ListBucket
+                  - s3:GetBucketLocation
+                Resource:
+                  - !Sub arn:aws:s3:::${KioskDocumentsBucketName}
+                  - !Sub arn:aws:s3:::${ShopBackupsBucketName}
+              - Sid: ReadWriteDeleteKioskAndShopObjects
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                  - s3:DeleteObject
+                Resource:
+                  - !Sub arn:aws:s3:::${KioskDocumentsBucketName}/*
+                  - !Sub arn:aws:s3:::${ShopBackupsBucketName}/*
+      Tags:
+        - Key: Project
+          Value: PrintGo-Platform
+        - Key: Environment
+          Value: !Ref EnvironmentName
+
+  PrintGoUnifiedInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      InstanceProfileName: !Sub printgo-unified-${EnvironmentName}-ec2-profile
+      Roles:
+        - !Ref PrintGoUnifiedInstanceRole
+
+  PrintGoUnifiedInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref UbuntuAmiId
+      InstanceType: !Ref InstanceType
+      IamInstanceProfile: !Ref PrintGoUnifiedInstanceProfile
+      DisableApiTermination: true
+      EbsOptimized: true
+      CreditSpecification:
+        CPUCredits: unlimited
+      MetadataOptions:
+        HttpEndpoint: enabled
+        HttpTokens: required
+        HttpPutResponseHopLimit: 2
+      NetworkInterfaces:
+        - DeviceIndex: '0'
+          SubnetId: !Ref SubnetId
+          AssociatePublicIpAddress: true
+          GroupSet:
+            - !Ref PrintGoUnifiedSecurityGroup
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs:
+            VolumeSize: !Ref VolumeSizeGb
+            VolumeType: gp3
+            Encrypted: true
+            DeleteOnTermination: false
+      UserData:
+        Fn::Base64: !Sub |
+          #!/bin/bash
+          set -euo pipefail
+          exec > /var/log/printgo-unified-bootstrap.log 2>&1
+
+          # Configure 4 GB swap so 2 GB RAM t3a.small builds and bursts safely
+          if [ ! -f /swapfile ]; then
+            fallocate -l 4G /swapfile
+            chmod 600 /swapfile
+            mkswap /swapfile
+            swapon /swapfile
+            echo '/swapfile none swap sw 0 0' >> /etc/fstab
+            sysctl -w vm.swappiness=10
+            echo 'vm.swappiness=10' >> /etc/sysctl.conf
+          fi
+
+          apt-get update -y
+          apt-get install -y ca-certificates curl gnupg git unzip jq
+
+          install -m 0755 -d /etc/apt/keyrings
+          curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+          chmod a+r /etc/apt/keyrings/docker.asc
+          echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(. /etc/os-release && echo "$VERSION_CODENAME") stable" > /etc/apt/sources.list.d/docker.list
+          apt-get update -y
+          apt-get install -y docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin
+          systemctl enable --now docker
+
+          if ! command -v aws >/dev/null 2>&1; then
+            ARCH="$(uname -m)"
+            curl -fsSL "https://awscli.amazonaws.com/awscli-exe-linux-${!ARCH}.zip" -o /tmp/awscliv2.zip
+            unzip -q /tmp/awscliv2.zip -d /tmp
+            /tmp/aws/install
+            rm -rf /tmp/aws /tmp/awscliv2.zip
+          fi
+
+          systemctl enable --now snap.amazon-ssm-agent.amazon-ssm-agent || true
+
+          mkdir -p /opt/printgo /opt/printgo-backups /opt/printgo-shop /opt/printgo-shop-backups /opt/printgo-edge
+          docker network create printgo-edge >/dev/null 2>&1 || true
+
+          echo "PrintGo unified bootstrap completed cleanly."
+      Tags:
+        - Key: Name
+          Value: !Sub printgo-unified-${EnvironmentName}-app
+        - Key: Project
+          Value: PrintGo-Platform
+        - Key: WorkloadType
+          Value: web-server
+        - Key: Environment
+          Value: !Ref EnvironmentName
+        - Key: ManagedBy
+          Value: cloudformation
+        - Key: CreatedDate
+          Value: 2026-12-29
+
+  PrintGoUnifiedElasticIp:
+    Type: AWS::EC2::EIP
+    Properties:
+      Domain: vpc
+      Tags:
+        - Key: Name
+          Value: !Sub printgo-unified-${EnvironmentName}-eip
+        - Key: Project
+          Value: PrintGo-Platform
+        - Key: Environment
+          Value: !Ref EnvironmentName
+
+  PrintGoUnifiedElasticIpAssoc:
+    Type: AWS::EC2::EIPAssociation
+    Properties:
+      AllocationId: !GetAtt PrintGoUnifiedElasticIp.AllocationId
+      InstanceId: !Ref PrintGoUnifiedInstance
+
+  PrintGoUnifiedMonthlyBudget:
+    Type: AWS::Budgets::Budget
+    Properties:
+      Budget:
+        BudgetName: !Sub printgo-unified-${EnvironmentName}-monthly-budget
+        BudgetType: COST
+        TimeUnit: MONTHLY
+        BudgetLimit:
+          Amount: !Ref MonthlyBudgetLimitUsd
+          Unit: USD
+      NotificationsWithSubscribers:
+        - Notification:
+            NotificationType: ACTUAL
+            ComparisonOperator: GREATER_THAN
+            Threshold: 80
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address: !Ref BudgetEmail
+        - Notification:
+            NotificationType: FORECASTED
+            ComparisonOperator: GREATER_THAN
+            Threshold: 100
+            ThresholdType: PERCENTAGE
+          Subscribers:
+            - SubscriptionType: EMAIL
+              Address: !Ref BudgetEmail
+
+Outputs:
+  InstanceId:
+    Description: EC2 Instance ID for SSM Session Manager access
+    Value: !Ref PrintGoUnifiedInstance
+  PublicIp:
+    Description: Static Elastic IP for app, admin, api, and shop DNS A records
+    Value: !Ref PrintGoUnifiedElasticIp
+  SecurityGroupId:
+    Description: Web Security Group ID
+    Value: !Ref PrintGoUnifiedSecurityGroup
+  InstanceProfileArn:
+    Description: IAM Instance Profile ARN attached to the unified EC2 host
+    Value: !GetAtt PrintGoUnifiedInstanceProfile.Arn
+  SsmStartSessionCommand:
+    Description: Command to connect without SSH port 22
+    Value: !Sub aws ssm start-session --target ${PrintGoUnifiedInstance} --region ap-south-1

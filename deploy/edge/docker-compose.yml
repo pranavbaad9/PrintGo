@@ -1,0 +1,30 @@
+name: printgo-edge
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      TLS_EMAIL: ${TLS_EMAIL:?Set TLS_EMAIL}
+      APP_DOMAIN: ${APP_DOMAIN:?Set APP_DOMAIN}
+      ADMIN_DOMAIN: ${ADMIN_DOMAIN:?Set ADMIN_DOMAIN}
+      API_DOMAIN: ${API_DOMAIN:?Set API_DOMAIN}
+      SHOP_DOMAIN: ${SHOP_DOMAIN:?Set SHOP_DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - edge_caddy_data:/data
+      - edge_caddy_config:/config
+    networks:
+      - printgo-edge
+
+networks:
+  printgo-edge:
+    external: true
+    name: printgo-edge
+
+volumes:
+  edge_caddy_data:
+  edge_caddy_config:

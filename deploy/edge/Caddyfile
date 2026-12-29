@@ -1,0 +1,81 @@
+{
+  email {$TLS_EMAIL}
+}
+
+{$APP_DOMAIN} {
+  encode zstd gzip
+
+  header {
+    Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+    X-Content-Type-Options "nosniff"
+    Referrer-Policy "strict-origin-when-cross-origin"
+  }
+
+  @backend path /api/* /socket.io/* /uploads/*
+  handle @backend {
+    request_body {
+      max_size 60MB
+    }
+    reverse_proxy kiosk-backend:5000
+  }
+
+  handle {
+    reverse_proxy kiosk-frontend:80
+  }
+}
+
+{$ADMIN_DOMAIN} {
+  encode zstd gzip
+
+  header {
+    Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+    X-Content-Type-Options "nosniff"
+    X-Frame-Options "DENY"
+    Referrer-Policy "strict-origin-when-cross-origin"
+  }
+
+  @backend path /api/* /socket.io/* /uploads/*
+  handle @backend {
+    request_body {
+      max_size 60MB
+    }
+    reverse_proxy kiosk-backend:5000
+  }
+
+  handle {
+    reverse_proxy kiosk-superadmin:80
+  }
+}
+
+{$API_DOMAIN} {
+  encode zstd gzip
+
+  header {
+    Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+    X-Content-Type-Options "nosniff"
+    Referrer-Policy "strict-origin-when-cross-origin"
+  }
+
+  request_body {
+    max_size 60MB
+  }
+  reverse_proxy kiosk-backend:5000
+}
+
+{$SHOP_DOMAIN} {
+  encode zstd gzip
+
+  header {
+    Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+    X-Content-Type-Options "nosniff"
+    Referrer-Policy "strict-origin-when-cross-origin"
+  }
+
+  request_body {
+    max_size 150MB
+  }
+
+  reverse_proxy shop-web:3000 {
+    flush_interval -1
+  }
+}
