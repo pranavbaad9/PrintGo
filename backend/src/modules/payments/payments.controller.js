@@ -1,10 +1,7 @@
 const paymentsService = require('./payments.service');
-const crypto = require('crypto');
 const prisma = require('../../utils/prisma');
 const logger = require('../../utils/logger');
 const { startPrintingProcess } = require('../../services/queueService');
-
-const MAX_WEBHOOK_AGE_MS = 5 * 60 * 1000; // 5-minute anti-replay window
 
 const hasJobAccess = (req, job) => {
   if (req.user) {
@@ -20,11 +17,9 @@ const hasJobAccess = (req, job) => {
   return false;
 };
 
-const createCashfreeOrder = async (req, res, next) => {
+const createOrder = async (req, res, next) => {
   try {
     const { id } = req.params; // jobId (shortId)
-    const sessionId = req.session?.sessionId || req.body?.sessionId;
-    const returnUrl = req.body?.returnUrl;
 
     const job = await prisma.printJob.findUnique({
       where: { shortId: id },
@@ -37,7 +32,7 @@ const createCashfreeOrder = async (req, res, next) => {
       return res.status(403).json({ success: false, error: 'Access denied' });
     }
 
-    const orderDetails = await paymentsService.createOrder(id, { sessionId, returnUrl });
+    const orderDetails = await paymentsService.createOrder(id);
     res.json({ success: true, ...orderDetails });
   } catch (error) {
     next(error);
@@ -50,14 +45,13 @@ const verifyPayment = async (req, res, next) => {
 
     let job = await prisma.printJob.findUnique({
       where: { shortId: id },
-      include: { payment: true, machine: true }
+      include: { payment: true, machine: true },
     });
 
-    // If not found by shortId, check if client passed the Cashfree gatewayOrderId
     if (!job) {
       const payment = await prisma.payment.findUnique({
         where: { gatewayOrderId: id },
-        include: { printJobs: { include: { machine: true } } }
+        include: { printJobs: { include: { machine: true } } },
       });
       if (payment && payment.printJobs && payment.printJobs.length > 0) {
         job = payment.printJobs[0];
@@ -81,13 +75,21 @@ const verifyPayment = async (req, res, next) => {
       return res.status(400).json({ success: false, error: 'No payment initiated' });
     }
 
-    const { updatedJob } = await paymentsService.verifyPayment(job.payment.gatewayOrderId);
+    let result;
+    if (req.method === 'POST' && req.body?.razorpay_payment_id && req.body?.razorpay_signature) {
+      result = await paymentsService.verifyCheckoutPayment(job.shortId, {
+        razorpay_order_id: req.body.razorpay_order_id || job.payment.gatewayOrderId,
+        razorpay_payment_id: req.body.razorpay_payment_id,
+        razorpay_signature: req.body.razorpay_signature,
+      });
+    } else {
+      result = await paymentsService.verifyPayment(job.payment.gatewayOrderId);
+    }
 
+    const { updatedJob, wasJustUpdated } = result;
     if (updatedJob) {
-      if (updatedJob.status === 'WAITING') {
-        if (startPrintingProcess) {
-          startPrintingProcess(updatedJob.shortId, req.app.get('io'));
-        }
+      if (updatedJob.status === 'WAITING' && wasJustUpdated && startPrintingProcess) {
+        startPrintingProcess(updatedJob.shortId, req.app.get('io'));
       }
       return res.json({ success: true, job: updatedJob });
     }
@@ -98,57 +100,47 @@ const verifyPayment = async (req, res, next) => {
   }
 };
 
-const cashfreeWebhook = async (req, res) => {
+const razorpayWebhook = async (req, res) => {
   try {
-    const signature = req.headers['x-webhook-signature'];
-    const timestamp = req.headers['x-webhook-timestamp'];
+    const signature = req.headers['x-razorpay-signature'];
+    const webhookSecret = process.env.RAZORPAY_WEBHOOK_SECRET?.trim();
 
-    if (!signature || !timestamp) {
-      logger.warn('Webhook received without signature or timestamp headers');
-      return res.status(401).send('Missing signature headers');
+    if (!signature) {
+      logger.warn('Razorpay webhook received without x-razorpay-signature header');
+      return res.status(401).send('Missing signature header');
     }
 
-    // Anti-replay timestamp validation (Cashfree sends epoch ms or s)
-    const rawTs = Number(timestamp);
-    if (!Number.isFinite(rawTs)) {
-      logger.warn('Webhook received with malformed timestamp');
-      return res.status(401).send('Invalid timestamp');
-    }
-    const tsMs = rawTs < 1e12 ? rawTs * 1000 : rawTs;
-    if (Math.abs(Date.now() - tsMs) > MAX_WEBHOOK_AGE_MS) {
-      logger.warn(`Webhook rejected due to expired timestamp (${timestamp})`);
-      return res.status(401).send('Expired webhook timestamp');
+    if (!webhookSecret) {
+      logger.error('RAZORPAY_WEBHOOK_SECRET is not configured');
+      return res.status(500).send('Webhook secret not configured');
     }
 
-    const expectedSignature = crypto
-      .createHmac('sha256', process.env.CASHFREE_SECRET_KEY)
-      .update(timestamp + (req.rawBody || ''))
-      .digest('base64');
-
-    const providedBuf = Buffer.from(String(signature), 'utf8');
-    const expectedBuf = Buffer.from(expectedSignature, 'utf8');
-    if (providedBuf.length !== expectedBuf.length || !crypto.timingSafeEqual(providedBuf, expectedBuf)) {
-      logger.warn('Webhook signature mismatch — possible replay or tampering');
+    if (!paymentsService.verifyWebhookSignature(req.rawBody || '', signature, webhookSecret)) {
+      logger.warn('Razorpay webhook signature mismatch');
       return res.status(401).send('Invalid signature');
     }
 
     const event = req.body;
-    logger.info(`Cashfree webhook received: type=${event.type}`);
+    const eventName = event?.event;
+    logger.info(`Razorpay webhook received: event=${eventName}`);
 
-    if (event.type === 'PAYMENT_SUCCESS_WEBHOOK') {
-      const orderId = event.data?.order?.order_id;
+    if (eventName === 'payment.captured' || eventName === 'order.paid') {
+      const paymentEntity = event.payload?.payment?.entity;
+      const orderEntity = event.payload?.order?.entity;
+      const orderId = paymentEntity?.order_id || orderEntity?.id;
+      const gatewayPaymentId = paymentEntity?.id || null;
+
       if (!orderId) {
         return res.status(400).send('Missing order_id');
       }
 
-      // Idempotency check
-      const payment = await prisma.payment.findUnique({ where: { gatewayOrderId: orderId } });
-      if (payment && payment.status === 'SUCCESS') {
+      const existing = await prisma.payment.findUnique({ where: { gatewayOrderId: orderId } });
+      if (existing && existing.status === 'SUCCESS') {
         logger.info(`Webhook idempotency: payment ${orderId} already processed, skipping`);
         return res.status(200).send('Already processed');
       }
 
-      const { updatedJob, wasJustUpdated } = await paymentsService.verifyPayment(orderId);
+      const { updatedJob, wasJustUpdated } = await paymentsService.verifyPayment(orderId, gatewayPaymentId);
 
       if (updatedJob) {
         logger.info(`Payment verified for job ${updatedJob.shortId}, wasJustUpdated: ${wasJustUpdated}`);
@@ -186,8 +178,8 @@ const refundOrder = async (req, res, next) => {
 };
 
 module.exports = {
-  createCashfreeOrder,
+  createOrder,
   verifyPayment,
-  cashfreeWebhook,
-  refundOrder
+  razorpayWebhook,
+  refundOrder,
 };

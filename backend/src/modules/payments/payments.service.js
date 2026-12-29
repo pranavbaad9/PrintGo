@@ -1,110 +1,193 @@
 const axios = require('axios');
+const crypto = require('crypto');
 const prisma = require('../../utils/prisma');
 const AppError = require('../../utils/AppError');
 const logger = require('../../utils/logger');
 const { isValidPaymentTransition, isValidJobTransition } = require('../../utils/stateMachine');
-const { getAllowedOrigins } = require('../../utils/origins');
 
-const CASHFREE_TIMEOUT_MS = 10000;
+const RAZORPAY_API_BASE = 'https://api.razorpay.com/v1';
+const RAZORPAY_TIMEOUT_MS = 10000;
 
-const getCashfreeConfig = () => {
-  const isProd = process.env.CASHFREE_SECRET_KEY && process.env.CASHFREE_SECRET_KEY.includes('prod');
+const getRazorpayConfig = () => {
+  const keyId = process.env.RAZORPAY_KEY_ID?.trim();
+  const keySecret = process.env.RAZORPAY_KEY_SECRET?.trim();
+  if (!keyId || !keySecret) {
+    throw new AppError('Razorpay credentials are not configured', 500);
+  }
   return {
-    url: isProd ? 'https://api.cashfree.com/pg/orders' : 'https://sandbox.cashfree.com/pg/orders',
-    headers: {
-      'x-client-id': process.env.CASHFREE_APP_ID,
-      'x-client-secret': process.env.CASHFREE_SECRET_KEY,
-      'x-api-version': '2023-08-01',
-      'Content-Type': 'application/json'
-    }
+    keyId,
+    keySecret,
+    auth: { username: keyId, password: keySecret },
   };
 };
 
-const resolveSafeReturnUrl = (clientReturnUrl, sessionId, shortId) => {
-  const frontendBase = (process.env.FRONTEND_URL || process.env.PUBLIC_APP_URL || 'https://print-go-steel.vercel.app').replace(/\/+$/, '');
-  const allowedOrigins = new Set(getAllowedOrigins());
+const toPaise = (amountInr) => Math.round(Number(amountInr) * 100);
 
-  if (clientReturnUrl && typeof clientReturnUrl === 'string') {
-    try {
-      const parsed = new URL(clientReturnUrl);
-      if (allowedOrigins.has(parsed.origin)) {
-        return clientReturnUrl;
-      }
-    } catch {
-      // Invalid URL — fall back to server-derived return URL
-    }
-  }
-
-  return sessionId
-    ? `${frontendBase}/m/${encodeURIComponent(sessionId)}?order_id={order_id}&job_id=${shortId}`
-    : `${frontendBase}/?order_id={order_id}&job_id=${shortId}`;
+const timingSafeHexEqual = (aHex, bHex) => {
+  const a = Buffer.from(String(aHex || ''), 'utf8');
+  const b = Buffer.from(String(bHex || ''), 'utf8');
+  return a.length === b.length && a.length > 0 && crypto.timingSafeEqual(a, b);
 };
 
-const createOrder = async (jobId, options = {}) => {
-  const { sessionId, returnUrl: clientReturnUrl } = options;
+const verifyCheckoutSignature = ({ orderId, paymentId, signature, keySecret }) => {
+  if (!orderId || !paymentId || !signature || !keySecret) return false;
+  const expected = crypto
+    .createHmac('sha256', keySecret)
+    .update(`${orderId}|${paymentId}`)
+    .digest('hex');
+  return timingSafeHexEqual(signature, expected);
+};
+
+const verifyWebhookSignature = (rawBody, signature, webhookSecret) => {
+  if (!signature || !webhookSecret) return false;
+  const expected = crypto
+    .createHmac('sha256', webhookSecret)
+    .update(rawBody || '')
+    .digest('hex');
+  return timingSafeHexEqual(signature, expected);
+};
+
+const markPaymentSucceeded = async (paymentId, gatewayPaymentId = null) => {
+  return prisma.$transaction(async (tx) => {
+    const freshPayment = await tx.payment.findUnique({ where: { id: paymentId } });
+    if (!freshPayment || freshPayment.status === 'SUCCESS') {
+      return {
+        updatedJob: await tx.printJob.findFirst({ where: { paymentId } }),
+        wasJustUpdated: false,
+      };
+    }
+
+    await tx.payment.update({
+      where: { id: paymentId },
+      data: {
+        status: 'SUCCESS',
+        ...(gatewayPaymentId ? { gatewayPaymentId } : {}),
+      },
+    });
+
+    const job = await tx.printJob.findFirst({ where: { paymentId } });
+    if (job && job.status === 'PENDING_PAYMENT' && isValidJobTransition(job.status, 'WAITING')) {
+      const updatedJob = await tx.printJob.update({
+        where: { id: job.id },
+        data: { status: 'WAITING' },
+      });
+      return { updatedJob, wasJustUpdated: true };
+    }
+    return { updatedJob: job, wasJustUpdated: false };
+  });
+};
+
+const createOrder = async (jobId) => {
   const job = await prisma.printJob.findUnique({ where: { shortId: jobId }, include: { payment: true } });
   if (!job) throw new AppError('Job not found', 404);
   if (job.status !== 'PENDING_PAYMENT') throw new AppError('Job is not pending payment', 400);
 
-  const config = getCashfreeConfig();
+  const amountPaise = toPaise(job.cost);
+  if (!Number.isFinite(amountPaise) || amountPaise < 100) {
+    throw new AppError('Order amount must be at least ₹1.00', 400);
+  }
+
+  const config = getRazorpayConfig();
 
   const payment = await prisma.payment.create({
     data: {
       amount: job.cost,
-      type: 'PRINT_JOB'
-    }
+      currency: 'INR',
+      type: 'PRINT_JOB',
+    },
   });
 
-  const targetReturnUrl = resolveSafeReturnUrl(clientReturnUrl, sessionId, job.shortId);
-
   try {
-    const response = await axios.post(config.url, {
-      customer_details: {
-        customer_id: `cust_${job.shortId}`,
-        customer_phone: '9876543210',
-        customer_name: 'PrintGo User'
+    const response = await axios.post(
+      `${RAZORPAY_API_BASE}/orders`,
+      {
+        amount: amountPaise,
+        currency: 'INR',
+        receipt: `job_${job.shortId}`.slice(0, 40),
+        notes: {
+          jobId: job.shortId,
+        },
       },
-      order_meta: {
-        return_url: targetReturnUrl
-      },
-      order_amount: job.cost,
-      order_currency: 'INR'
-    }, { headers: config.headers, timeout: CASHFREE_TIMEOUT_MS });
+      {
+        auth: config.auth,
+        headers: { 'Content-Type': 'application/json' },
+        timeout: RAZORPAY_TIMEOUT_MS,
+      }
+    );
 
+    const order = response.data;
     await prisma.payment.update({
       where: { id: payment.id },
       data: {
-        gatewayOrderId: response.data.order_id,
-        gatewaySessionId: response.data.payment_session_id
-      }
+        gatewayOrderId: order.id,
+      },
     });
 
     await prisma.printJob.update({
       where: { id: job.id },
-      data: { paymentId: payment.id }
+      data: { paymentId: payment.id },
     });
 
     return {
-      paymentSessionId: response.data.payment_session_id,
-      orderId: response.data.order_id,
-      environment: config.url.includes('sandbox') ? 'sandbox' : 'production'
+      orderId: order.id,
+      amount: order.amount ?? amountPaise,
+      currency: order.currency || 'INR',
+      keyId: config.keyId,
+      jobId: job.shortId,
     };
   } catch (error) {
-    logger.error("Cashfree create order error:", error?.response?.data || error.message);
-    // Mark orphaned Payment FAILED so it doesn't linger as PENDING
+    logger.error('Razorpay create order error:', error?.response?.data || error.message);
     try {
       await prisma.payment.update({ where: { id: payment.id }, data: { status: 'FAILED' } });
     } catch {}
-    throw new AppError('Failed to create Cashfree order', 500);
+    throw new AppError('Failed to create Razorpay order', 500);
   }
 };
 
-const verifyPayment = async (orderId) => {
+const verifyCheckoutPayment = async (jobId, { razorpay_order_id, razorpay_payment_id, razorpay_signature }) => {
+  const job = await prisma.printJob.findUnique({ where: { shortId: jobId }, include: { payment: true } });
+  if (!job) throw new AppError('Job not found', 404);
+  if (!job.payment || !job.payment.gatewayOrderId) {
+    throw new AppError('No payment initiated', 400);
+  }
+
+  if (job.payment.status === 'SUCCESS') {
+    return { updatedJob: job, wasJustUpdated: false };
+  }
+
+  if (razorpay_order_id !== job.payment.gatewayOrderId) {
+    throw new AppError('Order ID mismatch for this print job', 400);
+  }
+
+  const config = getRazorpayConfig();
+  const isValid = verifyCheckoutSignature({
+    orderId: razorpay_order_id,
+    paymentId: razorpay_payment_id,
+    signature: razorpay_signature,
+    keySecret: config.keySecret,
+  });
+
+  if (!isValid) {
+    throw new AppError('Invalid Razorpay payment signature', 400);
+  }
+
+  if (!isValidPaymentTransition(job.payment.status, 'SUCCESS')) {
+    logger.warn(`Payment ${razorpay_order_id}: cannot transition from ${job.payment.status} to SUCCESS`);
+    return { updatedJob: null, wasJustUpdated: false };
+  }
+
+  return markPaymentSucceeded(job.payment.id, razorpay_payment_id);
+};
+
+const verifyPayment = async (orderId, capturedPaymentId = null) => {
   const payment = await prisma.payment.findUnique({ where: { gatewayOrderId: orderId } });
   if (!payment) throw new AppError('Payment not found', 404);
 
   if (payment.status === 'SUCCESS') {
-    return { updatedJob: await prisma.printJob.findFirst({ where: { paymentId: payment.id } }), wasJustUpdated: false };
+    return {
+      updatedJob: await prisma.printJob.findFirst({ where: { paymentId: payment.id } }),
+      wasJustUpdated: false,
+    };
   }
 
   if (!isValidPaymentTransition(payment.status, 'SUCCESS')) {
@@ -112,43 +195,27 @@ const verifyPayment = async (orderId) => {
     return { updatedJob: null, wasJustUpdated: false };
   }
 
-  const config = getCashfreeConfig();
+  const config = getRazorpayConfig();
+  const expectedPaise = toPaise(payment.amount);
 
   try {
-    const response = await axios.get(`${config.url}/${orderId}`, {
-      headers: config.headers,
-      timeout: CASHFREE_TIMEOUT_MS,
+    const response = await axios.get(`${RAZORPAY_API_BASE}/orders/${orderId}/payments`, {
+      auth: config.auth,
+      timeout: RAZORPAY_TIMEOUT_MS,
     });
 
-    if (response.data.order_status === 'PAID') {
-      const result = await prisma.$transaction(async (tx) => {
-        const freshPayment = await tx.payment.findUnique({ where: { id: payment.id } });
-        if (freshPayment.status === 'SUCCESS') {
-          return { updatedJob: await tx.printJob.findFirst({ where: { paymentId: payment.id } }), wasJustUpdated: false };
-        }
+    const items = Array.isArray(response.data?.items) ? response.data.items : [];
+    const captured = items.find(
+      (item) => item && item.status === 'captured' && Number(item.amount) >= expectedPaise
+    );
 
-        await tx.payment.update({
-          where: { id: payment.id },
-          data: { status: 'SUCCESS' }
-        });
-
-        const job = await tx.printJob.findFirst({ where: { paymentId: payment.id } });
-        if (job && job.status === 'PENDING_PAYMENT' && isValidJobTransition(job.status, 'WAITING')) {
-          const updatedJob = await tx.printJob.update({
-            where: { id: job.id },
-            data: { status: 'WAITING' }
-          });
-          return { updatedJob, wasJustUpdated: true };
-        }
-        return { updatedJob: job, wasJustUpdated: false };
-      });
-
-      return result;
+    if (captured) {
+      return markPaymentSucceeded(payment.id, captured.id || capturedPaymentId);
     }
 
     return { updatedJob: null, wasJustUpdated: false };
   } catch (error) {
-    logger.error("Payment verify error:", error?.response?.data || error.message);
+    logger.error('Razorpay payment verify error:', error?.response?.data || error.message);
     throw new AppError('Failed to verify payment', 500);
   }
 };
@@ -156,7 +223,7 @@ const verifyPayment = async (orderId) => {
 const refundPayment = async (jobId, user = null) => {
   const job = await prisma.printJob.findUnique({
     where: { shortId: jobId },
-    include: { payment: true, machine: true }
+    include: { payment: true, machine: true },
   });
 
   if (!job) throw new AppError('Job not found', 404);
@@ -171,45 +238,73 @@ const refundPayment = async (jobId, user = null) => {
   if (job.payment.status !== 'SUCCESS' || !isValidPaymentTransition(job.payment.status, 'REFUNDED')) {
     throw new AppError('Payment is not eligible for refund', 400);
   }
-  if (!job.payment.gatewayOrderId) throw new AppError('No gateway order ID found', 400);
+  if (!job.payment.gatewayOrderId && !job.payment.gatewayPaymentId) {
+    throw new AppError('No gateway payment reference found', 400);
+  }
   if (!isValidJobTransition(job.status, 'REFUNDED')) {
     throw new AppError(`Cannot refund job in status ${job.status}`, 400);
   }
 
-  const config = getCashfreeConfig();
+  const config = getRazorpayConfig();
 
   try {
-    const refundData = {
-      refund_amount: job.payment.amount,
-      refund_id: `ref_${job.shortId}_${Date.now()}`,
-      refund_note: "PrintGo Automated Refund"
-    };
+    let rzpPaymentId = job.payment.gatewayPaymentId || null;
+
+    if (!rzpPaymentId && job.payment.gatewayOrderId) {
+      const lookupRes = await axios.get(
+        `${RAZORPAY_API_BASE}/orders/${job.payment.gatewayOrderId}/payments`,
+        { auth: config.auth, timeout: RAZORPAY_TIMEOUT_MS }
+      );
+      const items = Array.isArray(lookupRes.data?.items) ? lookupRes.data.items : [];
+      const captured = items.find((item) => item && item.status === 'captured');
+      rzpPaymentId = captured?.id || null;
+      if (rzpPaymentId) {
+        await prisma.payment.update({
+          where: { id: job.payment.id },
+          data: { gatewayPaymentId: rzpPaymentId },
+        });
+      }
+    }
+
+    if (!rzpPaymentId) {
+      throw new AppError('Captured Razorpay payment ID not found for refund', 400);
+    }
 
     const response = await axios.post(
-      `${config.url}/${job.payment.gatewayOrderId}/refunds`,
-      refundData,
-      { headers: config.headers, timeout: CASHFREE_TIMEOUT_MS }
+      `${RAZORPAY_API_BASE}/payments/${rzpPaymentId}/refund`,
+      {
+        amount: toPaise(job.payment.amount),
+        speed: 'normal',
+        notes: {
+          jobId: job.shortId,
+          reason: 'PrintGo Automated Refund',
+        },
+      },
+      {
+        auth: config.auth,
+        headers: { 'Content-Type': 'application/json' },
+        timeout: RAZORPAY_TIMEOUT_MS,
+      }
     );
 
-    if (response.data.refund_status === 'SUCCESS' || response.data.refund_status === 'PENDING') {
-      const updatedJob = await prisma.$transaction(async (tx) => {
+    const refundStatus = response.data?.status;
+    if (refundStatus === 'processed' || refundStatus === 'pending') {
+      return prisma.$transaction(async (tx) => {
         await tx.payment.update({
           where: { id: job.payment.id },
-          data: { status: 'REFUNDED' }
+          data: { status: 'REFUNDED' },
         });
 
-        return await tx.printJob.update({
+        return tx.printJob.update({
           where: { id: job.id },
-          data: { status: 'REFUNDED' }
+          data: { status: 'REFUNDED' },
         });
       });
-
-      return updatedJob;
-    } else {
-      throw new Error(`Unexpected refund status: ${response.data.refund_status}`);
     }
+
+    throw new Error(`Unexpected refund status: ${refundStatus}`);
   } catch (error) {
-    logger.error("Cashfree refund error:", error?.response?.data || error.message);
+    logger.error('Razorpay refund error:', error?.response?.data || error.message);
     if (error instanceof AppError) throw error;
     throw new AppError('Failed to process refund with gateway', 500);
   }
@@ -217,6 +312,8 @@ const refundPayment = async (jobId, user = null) => {
 
 module.exports = {
   createOrder,
+  verifyCheckoutPayment,
   verifyPayment,
-  refundPayment
+  verifyWebhookSignature,
+  refundPayment,
 };

@@ -160,8 +160,9 @@ model Payment {
   amount           Float
   currency         String        @default("INR")
   status String @default("PENDING")
-  gatewaySessionId String?       @unique // e.g. Cashfree session id
-  gatewayOrderId   String?       @unique // e.g. Cashfree order id
+  gatewaySessionId String?       @unique // Optional legacy/external gateway session id
+  gatewayOrderId   String?       @unique // Razorpay order id (order_...)
+  gatewayPaymentId String?       @unique // Razorpay payment id (pay_...)
   type String
 
   transactions Transaction[]

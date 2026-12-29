@@ -517,54 +517,98 @@ const MobileView = () => {
     }
   };
 
-  const loadCashfree = () => new Promise((resolve) => {
-    if (window.Cashfree) { resolve(true); return; }
+  const loadRazorpay = () => new Promise((resolve) => {
+    if (window.Razorpay) { resolve(true); return; }
     const script = document.createElement('script');
-    script.src = 'https://sdk.cashfree.com/js/v3/cashfree.js';
+    script.src = 'https://checkout.razorpay.com/v1/checkout.js';
     script.onload = () => resolve(true);
     script.onerror = () => resolve(false);
     document.body.appendChild(script);
   });
 
-  const handleCashfreePayment = async () => {
+  const handleRazorpayPayment = async () => {
     setIsInitializingPayment(true);
-    const res = await loadCashfree();
-    if (!res) { 
-      showError('Payment SDK failed to load.'); 
+    const loaded = await loadRazorpay();
+    if (!loaded || !window.Razorpay) {
+      showError('Razorpay SDK failed to load.');
       setIsInitializingPayment(false);
-      return; 
+      return;
     }
 
     try {
-      const returnUrl = `${window.location.origin}/m/${sessionId}?order_id={order_id}&job_id=${jobId}`;
-      const orderRes = await axios.post(`${API_URL}/api/payments/order/${jobId}`, { 
-        sessionId,
-        returnUrl 
-      }, { timeout: 15000, headers: authHeaders() });
-      
+      const orderRes = await axios.post(
+        `${API_URL}/api/payments/order/${jobId}`,
+        { sessionId },
+        { timeout: 15000, headers: authHeaders() }
+      );
+
       if (!orderRes.data.success) {
         showError('Failed to create order.');
         setIsInitializingPayment(false);
         return;
       }
 
-      const { paymentSessionId, orderId, environment } = orderRes.data;
-      const cashfree = window.Cashfree({ mode: environment || 'sandbox' });
-
-      cashfree.checkout({ paymentSessionId, redirectTarget: '_modal' }).then(async (result) => {
-        setIsInitializingPayment(false);
-        if (result.error) {
-          showError('Payment failed or cancelled.');
-        }
-        setIsVerifyingPayment(true);
-        verifyPaymentStatus(jobId);
+      const { orderId, amount, currency, keyId } = orderRes.data;
+      const rzp = new window.Razorpay({
+        key: keyId,
+        amount,
+        currency: currency || 'INR',
+        name: 'PrintGo',
+        description: `Print Job #${jobId}`,
+        order_id: orderId,
+        theme: { color: '#6366f1' },
+        handler: async (response) => {
+          setIsInitializingPayment(false);
+          setIsVerifyingPayment(true);
+          try {
+            const verifyRes = await axios.post(
+              `${API_URL}/api/payments/verify/${jobId}`,
+              {
+                razorpay_order_id: response.razorpay_order_id,
+                razorpay_payment_id: response.razorpay_payment_id,
+                razorpay_signature: response.razorpay_signature,
+              },
+              { timeout: 15000, headers: authHeaders() }
+            );
+            const verifiedJob = verifyRes.data?.job;
+            if (verifyRes.data?.success && verifiedJob && ['WAITING', 'PRINTING', 'COMPLETED'].includes(verifiedJob.status)) {
+              if (socket && sessionId) {
+                socket.emit('payment_success', { sessionId, jobId });
+              }
+              setIsVerifyingPayment(false);
+              setStep(4);
+              try {
+                sessionStorage.removeItem('printgo_pending_job');
+                window.history.replaceState({}, document.title, window.location.pathname);
+              } catch (e) {}
+              return;
+            }
+          } catch (verifyErr) {
+            console.error('Razorpay verify callback failed, falling back to poll:', verifyErr);
+          }
+          await verifyPaymentStatus(jobId);
+        },
+        modal: {
+          ondismiss: () => {
+            setIsInitializingPayment(false);
+            verifyPaymentStatus(jobId);
+          },
+        },
       });
+
+      rzp.on('payment.failed', (failure) => {
+        setIsInitializingPayment(false);
+        showError(failure?.error?.description || 'Payment failed or cancelled.');
+      });
+
+      rzp.open();
+      setIsInitializingPayment(false);
     } catch (err) {
       setIsInitializingPayment(false);
       if (err.code === 'ECONNABORTED' || (err.message && err.message.includes('timeout'))) {
         showError('Server is waking up, please try again in a few seconds.');
       } else {
-        showError('Failed to initialize payment.');
+        showError(err.response?.data?.message || err.response?.data?.error || 'Failed to initialize payment.');
       }
     }
   };
@@ -718,7 +762,7 @@ const MobileView = () => {
             <h2 className="text-3xl font-extrabold mb-2" style={{ letterSpacing: '-0.02em' }}>Payment Required</h2>
             <p className="text-muted mb-8 font-medium">Total Amount: <span className="text-2xl text-primary-600 font-extrabold ml-1">₹{price.toFixed(2)}</span></p>
 
-            <Button className="w-full text-lg py-4 rounded-xl font-bold shadow-md" onClick={handleCashfreePayment} disabled={isInitializingPayment} style={{ display: 'flex', justifyContent: 'center', background: 'var(--primary-gradient)' }}>
+            <Button className="w-full text-lg py-4 rounded-xl font-bold shadow-md" onClick={handleRazorpayPayment} disabled={isInitializingPayment} style={{ display: 'flex', justifyContent: 'center', background: 'var(--primary-gradient)' }}>
               {isInitializingPayment ? <><Loader size={22} className="animate-spin mr-2" /> Loading securely...</> : 'Pay Securely'}
             </Button>
           </Card>

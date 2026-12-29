@@ -4,7 +4,9 @@ const express = require('express');
 const jwt = require('jsonwebtoken');
 
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test_hardening_jwt_secret_123456';
-process.env.CASHFREE_SECRET_KEY = process.env.CASHFREE_SECRET_KEY || 'test_cashfree_secret_key';
+process.env.RAZORPAY_KEY_ID = process.env.RAZORPAY_KEY_ID || 'rzp_test_hardening_123456';
+process.env.RAZORPAY_KEY_SECRET = process.env.RAZORPAY_KEY_SECRET || 'test_razorpay_secret_key';
+process.env.RAZORPAY_WEBHOOK_SECRET = process.env.RAZORPAY_WEBHOOK_SECRET || 'test_razorpay_webhook_secret';
 
 // Mock Prisma before requiring route/service modules
 jest.mock('../src/utils/prisma', () => ({
@@ -220,37 +222,58 @@ describe('Technical Hardening Security & Reliability Suite', () => {
       expect(res.body.error).toMatch(/Access denied/);
     });
 
-    it('rejects Cashfree webhook replay timestamps older than 5 minutes (401)', async () => {
-      const payload = { data: { order: { order_id: 'order_stale' } } };
-      const rawBody = JSON.stringify(payload);
-      const staleTs = String(Date.now() - 10 * 60 * 1000); // 10 min ago
-      const signature = crypto
-        .createHmac('sha256', process.env.CASHFREE_SECRET_KEY)
-        .update(staleTs + rawBody)
-        .digest('base64');
+    it('rejects Razorpay webhook without x-razorpay-signature header (401)', async () => {
+      const payload = { event: 'payment.captured', payload: { payment: { entity: { order_id: 'order_missing_sig' } } } };
 
       const res = await request(app)
         .post('/api/payments/webhook')
-        .set('x-webhook-timestamp', staleTs)
-        .set('x-webhook-signature', signature)
         .send(payload);
 
       expect(res.statusCode).toBe(401);
-      expect(res.text).toMatch(/Expired webhook timestamp/i);
+      expect(res.text).toMatch(/Missing signature header/i);
     });
 
-    it('rejects invalid Cashfree webhook signatures even with fresh timestamp (401)', async () => {
-      const payload = { data: { order: { order_id: 'order_bad_sig' } } };
-      const freshTs = String(Date.now());
-      const fakeSig = Buffer.from('a'.repeat(32)).toString('base64');
+    it('rejects invalid Razorpay webhook signatures (401)', async () => {
+      const payload = { event: 'payment.captured', payload: { payment: { entity: { order_id: 'order_bad_sig' } } } };
+      const fakeSig = 'a'.repeat(64);
 
       const res = await request(app)
         .post('/api/payments/webhook')
-        .set('x-webhook-timestamp', freshTs)
-        .set('x-webhook-signature', fakeSig)
+        .set('x-razorpay-signature', fakeSig)
         .send(payload);
 
       expect(res.statusCode).toBe(401);
+    });
+
+    it('rejects forged Razorpay checkout signature on POST /api/payments/verify/:id (400)', async () => {
+      const sessionToken = jwt.sign(
+        { sessionId: 'sess-1', machineId: 'machine-A', type: 'session' },
+        process.env.JWT_SECRET,
+        { expiresIn: '1h' }
+      );
+      mockPrisma.printJob.findUnique.mockResolvedValue({
+        shortId: 'job999',
+        status: 'PENDING_PAYMENT',
+        machineId: 'machine-A',
+        machine: { companyId: 'comp-1' },
+        payment: {
+          id: 'pay-db-1',
+          status: 'PENDING',
+          gatewayOrderId: 'order_rzp_123',
+        },
+      });
+
+      const res = await request(app)
+        .post('/api/payments/verify/job999')
+        .set('Authorization', `Bearer ${sessionToken}`)
+        .send({
+          razorpay_order_id: 'order_rzp_123',
+          razorpay_payment_id: 'pay_rzp_456',
+          razorpay_signature: 'b'.repeat(64),
+        });
+
+      expect(res.statusCode).toBe(400);
+      expect(res.body.message || res.body.error).toMatch(/Invalid Razorpay payment signature/i);
     });
   });
 
