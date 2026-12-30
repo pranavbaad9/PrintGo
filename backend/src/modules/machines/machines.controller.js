@@ -76,10 +76,20 @@ const getPublicKey = async (req, res, next) => {
   }
 };
 
+const deleteMachine = async (req, res, next) => {
+  try {
+    await machinesService.deleteMachine(req.params.id);
+    res.json({ success: true });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   getMachines,
   createMachine,
   updateMachine,
+  deleteMachine,
   getMyMachines,
   getAgentVersion,
   getPublicKey

@@ -28,6 +28,19 @@ jest.mock('../src/utils/prisma', () => ({
   printerStatus: {
     deleteMany: jest.fn().mockResolvedValue({ count: 0 }),
   },
+  machine: {
+    findMany: jest.fn(),
+    findUnique: jest.fn(),
+    updateMany: jest.fn(),
+    delete: jest.fn(),
+  },
+  company: {
+    findUnique: jest.fn(),
+    delete: jest.fn(),
+  },
+  user: {
+    deleteMany: jest.fn(),
+  },
   $queryRaw: jest.fn(),
   $transaction: jest.fn(),
   $disconnect: jest.fn(),
@@ -586,6 +599,65 @@ describe('Technical Hardening Security & Reliability Suite', () => {
           { email: 'buyer2@example.com', password: 'UniqueBuyerTwoPass!', env: mockEnv }
         )
       ).resolves.toBeUndefined();
+    });
+
+    it('includes printerStatuses in getMachinesByCompany and supports safe deleteMachine/deleteCompany', async () => {
+      const machinesService = require('../src/modules/machines/machines.service');
+      const companiesService = require('../src/modules/companies/companies.service');
+
+      mockPrisma.machine.findMany.mockResolvedValue([{ id: 'm-1', printerStatuses: [{ paperStatus: 'OK' }] }]);
+      await machinesService.getMachinesByCompany('comp-1');
+      expect(mockPrisma.machine.findMany).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: { companyId: 'comp-1' },
+          include: expect.objectContaining({
+            printerStatuses: { take: 1, orderBy: { timestamp: 'desc' } },
+          }),
+        })
+      );
+
+      mockPrisma.machine.findUnique.mockResolvedValueOnce(null);
+      await expect(machinesService.deleteMachine('missing-id')).rejects.toThrow('Machine not found');
+
+      mockPrisma.machine.findUnique.mockResolvedValueOnce({ id: 'm-1' });
+      mockPrisma.machine.delete.mockResolvedValueOnce({ id: 'm-1' });
+      await machinesService.deleteMachine('m-1');
+      expect(mockPrisma.machine.delete).toHaveBeenCalledWith({ where: { id: 'm-1' } });
+
+      mockPrisma.company.findUnique.mockResolvedValueOnce({
+        id: 'comp-sa',
+        name: 'Platform',
+        users: [{ id: 'u-sa', role: 'SUPERADMIN' }],
+      });
+      await expect(companiesService.deleteCompany('comp-sa')).rejects.toThrow('Super Admin');
+
+      const txMock = {
+        machine: { updateMany: jest.fn().mockResolvedValue({ count: 1 }) },
+        user: { deleteMany: jest.fn().mockResolvedValue({ count: 1 }) },
+        company: { delete: jest.fn().mockResolvedValue({ id: 'comp-2' }) },
+      };
+      mockPrisma.company.findUnique.mockResolvedValueOnce({
+        id: 'comp-2',
+        name: 'Buyer Co',
+        users: [{ id: 'u-2', role: 'FRANCHISEE' }],
+      });
+      mockPrisma.$transaction.mockImplementationOnce(async (fn) => fn(txMock));
+      await companiesService.deleteCompany('comp-2');
+      expect(txMock.machine.updateMany).toHaveBeenCalledWith({
+        where: { companyId: 'comp-2' },
+        data: { companyId: null },
+      });
+      expect(txMock.user.deleteMany).toHaveBeenCalledWith({
+        where: { companyId: 'comp-2', role: { not: 'SUPERADMIN' } },
+      });
+      expect(txMock.company.delete).toHaveBeenCalledWith({ where: { id: 'comp-2' } });
+    });
+
+    it('derives Machine healthStatus accurately from printer status updates', () => {
+      const { deriveMachineHealth } = require('../src/socket');
+      expect(deriveMachineHealth({ isError: false })).toBe('ONLINE');
+      expect(deriveMachineHealth({ isError: true, errorMessage: 'Out of Paper' })).toBe('PAPER_OUT');
+      expect(deriveMachineHealth({ isError: true, errorMessage: 'Paper Jam' })).toBe('ERROR');
     });
   });
 });

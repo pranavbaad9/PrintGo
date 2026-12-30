@@ -11,5 +11,6 @@ router.use(restrictTo('SUPERADMIN'));
 router.get('/stats', adminController.getStats);
 router.get('/companies', adminController.getAllCompanies);
 router.get('/machines', adminController.getAllMachines);
+router.get('/settings', adminController.getSettings);
 
 module.exports = router;

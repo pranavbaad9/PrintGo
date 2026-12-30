@@ -27,8 +27,18 @@ const resetPassword = async (req, res, next) => {
   }
 };
 
+const deleteCompany = async (req, res, next) => {
+  try {
+    const deleted = await companiesService.deleteCompany(req.params.id);
+    res.json({ success: true, deleted });
+  } catch (error) {
+    next(error);
+  }
+};
+
 module.exports = {
   getCompanies,
   createCompany,
-  resetPassword
+  resetPassword,
+  deleteCompany
 };

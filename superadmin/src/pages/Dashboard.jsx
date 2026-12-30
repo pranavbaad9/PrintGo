@@ -12,6 +12,7 @@ export default function Dashboard() {
   const [jobs, setJobs] = useState([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [refundNotice, setRefundNotice] = useState(null);
 
   useEffect(() => {
     const fetchData = async () => {
@@ -43,6 +44,13 @@ export default function Dashboard() {
       {error && (
         <div style={{ padding: '12px', background: 'rgba(239, 68, 68, 0.1)', color: '#ef4444', borderRadius: '8px', marginBottom: '24px' }}>
           {error}
+        </div>
+      )}
+
+      {refundNotice && (
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', padding: '12px 14px', background: refundNotice.type === 'error' ? 'rgba(239, 68, 68, 0.12)' : 'rgba(16, 185, 129, 0.12)', color: refundNotice.type === 'error' ? '#f87171' : '#34d399', borderRadius: '8px', marginBottom: '20px', fontSize: '0.875rem' }}>
+          <span>{refundNotice.text}</span>
+          <button type="button" onClick={() => setRefundNotice(null)} style={{ background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer', fontWeight: 700 }}>×</button>
         </div>
       )}
 
@@ -110,10 +118,10 @@ export default function Dashboard() {
                           if(window.confirm(`Process instant Razorpay refund for ₹${job.cost}?`)) {
                             try {
                               await api.post(`/payments/refund/${job.shortId}`);
-                              alert('Refund successful!');
+                              setRefundNotice({ type: 'success', text: `Refund processed for job ${job.shortId} (₹${job.cost.toFixed(2)}).` });
                               setJobs(jobs.map(j => j.id === job.id ? { ...j, status: 'REFUNDED' } : j));
                             } catch(e) {
-                              alert('Error: ' + (e.response?.data?.message || e.message));
+                              setRefundNotice({ type: 'error', text: 'Refund error: ' + (e.response?.data?.message || e.message) });
                             }
                           }
                         }}

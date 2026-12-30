@@ -30,10 +30,35 @@ const KioskView = () => {
     let retryTimer = null;
 
     // Create a server-side session (P0-006: server generates session code)
+    // Support ?machineId=<uuid> (persisted in localStorage) for multi-kiosk routing, or ?machineId=clear to reset.
+    const resolveMachineId = () => {
+      const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const paramId = params.get('machineId');
+        if (paramId === 'clear') {
+          localStorage.removeItem('printgo_machine_id');
+          return null;
+        }
+        if (paramId && uuidRe.test(paramId.trim())) {
+          const clean = paramId.trim();
+          localStorage.setItem('printgo_machine_id', clean);
+          return clean;
+        }
+        const stored = localStorage.getItem('printgo_machine_id');
+        if (stored && uuidRe.test(stored)) return stored;
+      } catch {
+        // Ignore storage errors
+      }
+      return null;
+    };
+
     const acquireSession = async () => {
       if (!isMounted) return;
       try {
-        const res = await axios.post(`${API_URL}/api/auth/session/create`, {});
+        const machineId = resolveMachineId();
+        const payload = machineId ? { machineId } : {};
+        const res = await axios.post(`${API_URL}/api/auth/session/create`, payload);
         if (!isMounted) return;
         if (res.data.success) {
           const token = res.data.sessionToken;

@@ -160,9 +160,16 @@ const getMachinesByCompany = async (companyId) => {
     where: { companyId },
     include: {
       company: true,
+      printerStatuses: { take: 1, orderBy: { timestamp: 'desc' } },
       printJobs: { take: 50, orderBy: { createdAt: 'desc' } }
     }
   });
+};
+
+const deleteMachine = async (id) => {
+  const existing = await prisma.machine.findUnique({ where: { id } });
+  if (!existing) throw new AppError('Machine not found', 404);
+  return await prisma.machine.delete({ where: { id } });
 };
 
 module.exports = {
@@ -171,5 +178,6 @@ module.exports = {
   createMachine,
   updateMachine,
   updateMachineStatus,
-  getMachinesByCompany
+  getMachinesByCompany,
+  deleteMachine
 };

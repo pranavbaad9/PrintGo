@@ -4,6 +4,12 @@ const { isValidJobTransition } = require('./utils/stateMachine');
 
 const jwt = require('jsonwebtoken');
 
+const deriveMachineHealth = (status) => {
+  if (status?.isError && status?.errorMessage === 'Out of Paper') return 'PAPER_OUT';
+  if (status?.isError) return 'ERROR';
+  return 'ONLINE';
+};
+
 const setupSockets = (io) => {
   // WebSocket Authentication Middleware
   io.use(async (socket, next) => {
@@ -18,6 +24,17 @@ const setupSockets = (io) => {
         if (decoded.type === 'session') {
           socket.sessionId = decoded.sessionId;
           socket.machineId = decoded.machineId; // Optional
+        } else {
+          const user = await prisma.user.findUnique({
+            where: { id: decoded.id },
+            select: { id: true, role: true, companyId: true }
+          });
+          if (!user) {
+            return next(new Error('Authentication error: User not found'));
+          }
+          socket.userId = user.id;
+          socket.userRole = user.role;
+          socket.companyId = user.companyId;
         }
         return next();
       } 
@@ -36,6 +53,7 @@ const setupSockets = (io) => {
         socket.userType = 'printer';
         socket.machineId = machine.id;
         socket.machineName = machine.name;
+        socket.companyId = machine.companyId;
         logger.info(`Printer agent authenticated: ${machine.name} (${machine.id})`);
         return next();
       }
@@ -54,6 +72,11 @@ const setupSockets = (io) => {
       socket.join(`machine_${socket.machineId}`);
       // Notify the printer it successfully registered
       socket.emit('printer_registered_success', { machineId: socket.machineId, name: socket.machineName });
+
+      prisma.machine.update({
+        where: { id: socket.machineId },
+        data: { healthStatus: 'ONLINE', lastOnline: new Date() }
+      }).catch((err) => logger.error(`Error marking machine ${socket.machineId} ONLINE:`, err));
 
       // P4: Recovery System for dropped socket messages.
       // If the printer dropped internet exactly when a payment succeeded, the socket message was lost.
@@ -97,9 +120,21 @@ const setupSockets = (io) => {
       socket.join(`machine_${socket.machineId}`);
     }
 
-    // Admin users join the 'admins' room for receiving printer status updates
+    // Scope admin sockets so machine admins only receive their own company's updates
     if (socket.userType === 'admin') {
-      socket.join('admins');
+      if (socket.userRole === 'SUPERADMIN') {
+        socket.join('admins');
+      } else if (socket.companyId) {
+        socket.join(`company_${socket.companyId}`);
+        prisma.machine.findMany({
+          where: { companyId: socket.companyId },
+          select: { id: true }
+        }).then((companyMachines) => {
+          for (const m of companyMachines) {
+            socket.join(`machine_${m.id}`);
+          }
+        }).catch((err) => logger.error(`Error joining company machine rooms for ${socket.companyId}:`, err));
+      }
     }
 
     socket.on('register_public_key', async ({ publicKey }) => {
@@ -200,12 +235,15 @@ const setupSockets = (io) => {
     });
 
     socket.on('printer_status_update', async (status) => {
+      let targetCompanyId = socket.companyId || null;
       if (socket.machineId) {
         try {
-          await prisma.machine.update({
+          const updatedMachine = await prisma.machine.update({
             where: { id: socket.machineId },
-            data: { lastOnline: new Date() }
+            data: { lastOnline: new Date(), healthStatus: deriveMachineHealth(status) },
+            select: { id: true, companyId: true }
           });
+          targetCompanyId = updatedMachine.companyId;
 
           await prisma.printerStatus.create({
             data: {
@@ -221,8 +259,12 @@ const setupSockets = (io) => {
           logger.error('Error saving printer status', err);
         }
       }
-      // Send printer status ONLY to admin sockets, not to customer phones
-      io.to('admins').emit('printer_status_update', status);
+      const scopedStatus = socket.machineId ? { ...status, machineId: socket.machineId } : status;
+      // Send printer status to Super Admins and ONLY the owning company room
+      io.to('admins').emit('printer_status_update', scopedStatus);
+      if (targetCompanyId) {
+        io.to(`company_${targetCompanyId}`).emit('printer_status_update', scopedStatus);
+      }
     });
 
     socket.on('print_spooler_success', async ({ jobId }) => {
@@ -320,10 +362,34 @@ const setupSockets = (io) => {
       }
     });
 
-    socket.on('disconnect', () => {
+    socket.on('disconnect', async () => {
       logger.info(`User disconnected: ${socket.id}`);
+      if (socket.userType === 'printer' && socket.machineId) {
+        try {
+          const room = io.sockets.adapter.rooms.get(`machine_${socket.machineId}`);
+          let hasOtherPrinter = false;
+          if (room) {
+            for (const sid of room) {
+              const s = io.sockets.sockets.get(sid);
+              if (s && s.id !== socket.id && s.userType === 'printer') {
+                hasOtherPrinter = true;
+                break;
+              }
+            }
+          }
+          if (!hasOtherPrinter) {
+            await prisma.machine.update({
+              where: { id: socket.machineId },
+              data: { healthStatus: 'OFFLINE' }
+            });
+          }
+        } catch (err) {
+          logger.error(`Error marking machine ${socket.machineId} OFFLINE:`, err);
+        }
+      }
     });
   });
 };
 
+setupSockets.deriveMachineHealth = deriveMachineHealth;
 module.exports = setupSockets;

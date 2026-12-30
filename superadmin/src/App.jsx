@@ -5,6 +5,8 @@ import Dashboard from './pages/Dashboard';
 import Login from './pages/Login';
 import Companies from './pages/Companies';
 import Machines from './pages/Machines';
+import Subscriptions from './pages/Subscriptions';
+import SettingsPage from './pages/Settings';
 import { AuthProvider, useAuth } from './context/AuthContext';
 
 function Sidebar() {
@@ -104,20 +106,12 @@ function App() {
           } />
           <Route path="/subscriptions" element={
             <ProtectedRoute>
-              <AdminLayout>
-                <div className="glass-panel">
-                  <h1>Subscriptions</h1><p className="subtitle">SaaS billing and plans.</p>
-                </div>
-              </AdminLayout>
+              <AdminLayout><Subscriptions /></AdminLayout>
             </ProtectedRoute>
           } />
           <Route path="/settings" element={
             <ProtectedRoute>
-              <AdminLayout>
-                <div className="glass-panel">
-                  <h1>Settings</h1><p className="subtitle">Global platform configuration.</p>
-                </div>
-              </AdminLayout>
+              <AdminLayout><SettingsPage /></AdminLayout>
             </ProtectedRoute>
           } />
         </Routes>

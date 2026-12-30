@@ -51,7 +51,7 @@ const Refunds = () => {
             <h3 className="font-bold text-sm">How to Request a Refund</h3>
           </div>
           <p className="text-sm text-muted" style={{ lineHeight: 1.7 }}>
-            Email <strong style={{ color: 'var(--primary-color)' }}>support@printgo.in</strong> within 48 hours with your Order ID and a brief description. Approved refunds are credited within 5–7 business days.
+            Email <a href="mailto:pranavbaad9@gmail.com" style={{ color: 'var(--primary-color)', fontWeight: 700, textDecoration: 'none' }}>pranavbaad9@gmail.com</a> within 48 hours with your Order ID and a brief description. Approved refunds are credited via Razorpay to the original payment method within 5–7 business days.
           </p>
         </div>
       </div>

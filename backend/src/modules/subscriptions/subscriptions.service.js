@@ -1,6 +1,41 @@
 const prisma = require('../../utils/prisma');
 const AppError = require('../../utils/AppError');
 
+const DEFAULT_PLANS = [
+  {
+    name: 'Starter Monthly',
+    price: 999,
+    billingType: 'MONTHLY',
+    features: JSON.stringify({ description: 'Standard monthly kiosk SaaS plan' }),
+  },
+  {
+    name: 'Pro Yearly',
+    price: 9999,
+    billingType: 'YEARLY',
+    features: JSON.stringify({ description: 'Discounted annual kiosk SaaS plan' }),
+  },
+];
+
+const getPlans = async () => {
+  let plans = await prisma.plan.findMany({ orderBy: { price: 'asc' } });
+  if (plans.length === 0) {
+    await prisma.plan.createMany({ data: DEFAULT_PLANS });
+    plans = await prisma.plan.findMany({ orderBy: { price: 'asc' } });
+  }
+  return plans;
+};
+
+const createPlan = async ({ name, price, billingType, features }) => {
+  return await prisma.plan.create({
+    data: {
+      name: name.trim(),
+      price: Number(price),
+      billingType: billingType || 'MONTHLY',
+      features: typeof features === 'string' ? features : JSON.stringify(features || {}),
+    },
+  });
+};
+
 const getSubscriptions = async (machineId) => {
   return await prisma.subscription.findMany({
     where: machineId ? { machineId } : undefined,
@@ -65,6 +100,8 @@ const cancelSubscription = async (id, io) => {
 };
 
 module.exports = {
+  getPlans,
+  createPlan,
   getSubscriptions,
   createSubscription,
   cancelSubscription

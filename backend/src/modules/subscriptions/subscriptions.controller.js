@@ -1,5 +1,23 @@
 const subscriptionsService = require('./subscriptions.service');
 
+const getPlans = async (req, res, next) => {
+  try {
+    const plans = await subscriptionsService.getPlans();
+    res.json({ success: true, plans });
+  } catch (error) {
+    next(error);
+  }
+};
+
+const createPlan = async (req, res, next) => {
+  try {
+    const plan = await subscriptionsService.createPlan(req.body);
+    res.status(201).json({ success: true, plan });
+  } catch (error) {
+    next(error);
+  }
+};
+
 const getSubscriptions = async (req, res, next) => {
   try {
     const { machineId } = req.query;
@@ -30,6 +48,8 @@ const cancelSubscription = async (req, res, next) => {
 };
 
 module.exports = {
+  getPlans,
+  createPlan,
   getSubscriptions,
   createSubscription,
   cancelSubscription

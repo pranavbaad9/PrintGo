@@ -127,6 +127,17 @@ const resetCompanyPasswordSchema = z.object({
 });
 
 // Subscriptions Schemas
+const createPlanSchema = z.object({
+  body: z.object({
+    name: z.string().min(1).max(100),
+    price: z.number().positive().max(1000000),
+    billingType: z.enum(['MONTHLY', 'YEARLY', 'LIFETIME']).default('MONTHLY'),
+    features: z.union([z.string(), z.record(z.any())]).optional(),
+  }).strip(),
+  query: z.any(),
+  params: z.any(),
+});
+
 const createSubscriptionSchema = z.object({
   body: z.object({
     machineId: z.string().uuid(),
@@ -154,6 +165,7 @@ module.exports = {
   updateMachineSchema,
   createCompanySchema,
   resetCompanyPasswordSchema,
+  createPlanSchema,
   createSubscriptionSchema,
   cancelSubscriptionSchema,
 };

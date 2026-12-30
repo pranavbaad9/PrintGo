@@ -1,27 +1,17 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { api } from '../context/AuthContext';
-import { Users, MonitorSmartphone, X, Copy, Check, KeyRound, Plus } from 'lucide-react';
+import { Users, MonitorSmartphone, X, Copy, Check, KeyRound, Plus, Trash2 } from 'lucide-react';
 
 const inputStyle = {
   width: '100%',
-  background: 'rgba(0, 0, 0, 0.25)',
+  background: 'rgba(15, 23, 42, 0.7)',
   border: '1px solid var(--border)',
   borderRadius: '8px',
   padding: '10px 12px',
   color: 'white',
   outline: 'none',
   fontSize: '0.9rem',
-};
-
-const modalBackdropStyle = {
-  position: 'fixed',
-  inset: 0,
-  background: 'rgba(0, 0, 0, 0.65)',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  padding: '16px',
-  zIndex: 1000,
 };
 
 export default function Companies() {
@@ -34,6 +24,7 @@ export default function Companies() {
   const [password, setPassword] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
+  const [banner, setBanner] = useState(null);
   const [resetTarget, setResetTarget] = useState(null);
   const [resetPasswordInput, setResetPasswordInput] = useState('');
   const [credentials, setCredentials] = useState(null);
@@ -45,6 +36,7 @@ export default function Companies() {
       setCompanies(res.data.data.companies || []);
     } catch (error) {
       console.error('Failed to fetch companies', error);
+      setBanner({ type: 'error', text: error.response?.data?.message || 'Failed to load companies.' });
     } finally {
       setLoading(false);
     }
@@ -88,6 +80,7 @@ export default function Companies() {
       setContactEmail('');
       setContactPhone('');
       setPassword('');
+      setBanner({ type: 'success', text: `Created company "${payload.name}".` });
       await fetchCompanies();
     } catch (err) {
       setFormError(err.response?.data?.message || err.response?.data?.error || err.message || 'Failed to create company');
@@ -119,9 +112,23 @@ export default function Companies() {
     }
   };
 
+  const handleDelete = async (company) => {
+    if (!window.confirm(`Delete company "${company.name}"? Assigned machines will be unassigned and company admin logins will be removed.`)) {
+      return;
+    }
+    setBanner(null);
+    try {
+      await api.delete(`/companies/${company.id}`);
+      setBanner({ type: 'success', text: `Deleted company "${company.name}".` });
+      await fetchCompanies();
+    } catch (err) {
+      setBanner({ type: 'error', text: err.response?.data?.message || err.response?.data?.error || 'Failed to delete company.' });
+    }
+  };
+
   return (
     <div className="glass-panel">
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '28px', gap: '12px', flexWrap: 'wrap' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '24px', gap: '12px', flexWrap: 'wrap' }}>
         <div>
           <h1>Companies &amp; Machine Admins</h1>
           <p className="subtitle" style={{ marginBottom: 0 }}>
@@ -136,6 +143,29 @@ export default function Companies() {
           <Plus size={16} /> Add Company
         </button>
       </div>
+
+      {banner && (
+        <div
+          style={{
+            display: 'flex',
+            justifyContent: 'space-between',
+            alignItems: 'center',
+            gap: '12px',
+            background: banner.type === 'error' ? 'rgba(239, 68, 68, 0.12)' : 'rgba(16, 185, 129, 0.12)',
+            color: banner.type === 'error' ? '#f87171' : '#34d399',
+            border: `1px solid ${banner.type === 'error' ? 'rgba(239, 68, 68, 0.3)' : 'rgba(16, 185, 129, 0.3)'}`,
+            padding: '10px 14px',
+            borderRadius: '8px',
+            marginBottom: '16px',
+            fontSize: '0.875rem',
+          }}
+        >
+          <span>{banner.text}</span>
+          <button type="button" onClick={() => setBanner(null)} style={{ background: 'transparent', border: 'none', color: 'inherit', cursor: 'pointer' }}>
+            <X size={16} />
+          </button>
+        </div>
+      )}
 
       <div className="table-container">
         {loading ? (
@@ -174,13 +204,23 @@ export default function Companies() {
                   </td>
                   <td>{new Date(company.createdAt).toLocaleDateString()}</td>
                   <td>
-                    <button
-                      type="button"
-                      onClick={() => { setFormError(''); setResetPasswordInput(''); setResetTarget(company); }}
-                      style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', background: 'rgba(59, 130, 246, 0.15)', color: '#60a5fa', border: '1px solid rgba(59, 130, 246, 0.3)', padding: '6px 10px', borderRadius: '6px', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 500 }}
-                    >
-                      <KeyRound size={14} /> Reset Password
-                    </button>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '8px', flexWrap: 'wrap' }}>
+                      <button
+                        type="button"
+                        onClick={() => { setFormError(''); setResetPasswordInput(''); setResetTarget(company); }}
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', background: 'rgba(59, 130, 246, 0.15)', color: '#60a5fa', border: '1px solid rgba(59, 130, 246, 0.3)', padding: '6px 10px', borderRadius: '6px', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 500 }}
+                      >
+                        <KeyRound size={14} /> Reset Password
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDelete(company)}
+                        title="Delete company"
+                        style={{ display: 'inline-flex', alignItems: 'center', gap: '5px', background: 'rgba(239, 68, 68, 0.12)', color: '#f87171', border: '1px solid rgba(239, 68, 68, 0.25)', padding: '6px 10px', borderRadius: '6px', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 500 }}
+                      >
+                        <Trash2 size={14} /> Delete
+                      </button>
+                    </div>
                   </td>
                 </tr>
               ))}
@@ -196,9 +236,9 @@ export default function Companies() {
         )}
       </div>
 
-      {showAdd && (
-        <div style={modalBackdropStyle}>
-          <div className="glass-panel" style={{ width: '100%', maxWidth: '460px', padding: '24px', position: 'relative' }}>
+      {showAdd && createPortal(
+        <div className="modal-backdrop">
+          <div className="modal-card" style={{ maxWidth: '460px' }}>
             <button type="button" onClick={() => setShowAdd(false)} style={{ position: 'absolute', top: '16px', right: '16px', background: 'transparent', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}>
               <X size={20} />
             </button>
@@ -238,12 +278,13 @@ export default function Companies() {
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
-      {resetTarget && (
-        <div style={modalBackdropStyle}>
-          <div className="glass-panel" style={{ width: '100%', maxWidth: '420px', padding: '24px', position: 'relative' }}>
+      {resetTarget && createPortal(
+        <div className="modal-backdrop">
+          <div className="modal-card" style={{ maxWidth: '420px' }}>
             <button type="button" onClick={() => setResetTarget(null)} style={{ position: 'absolute', top: '16px', right: '16px', background: 'transparent', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}>
               <X size={20} />
             </button>
@@ -271,12 +312,13 @@ export default function Companies() {
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
-      {credentials && (
-        <div style={modalBackdropStyle}>
-          <div className="glass-panel" style={{ width: '100%', maxWidth: '460px', padding: '24px' }}>
+      {credentials && createPortal(
+        <div className="modal-backdrop">
+          <div className="modal-card" style={{ maxWidth: '460px' }}>
             <h2 style={{ marginBottom: '6px' }}>{credentials.title}</h2>
             <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginBottom: '16px' }}>
               Share these credentials privately with <strong>{credentials.companyName}</strong>. The password is shown only once.
@@ -287,7 +329,7 @@ export default function Companies() {
                 ['Email', credentials.email],
                 ['Password', credentials.password],
               ].map(([label, val]) => (
-                <div key={label} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', background: 'rgba(0,0,0,0.28)', border: '1px solid var(--border)', borderRadius: '8px', padding: '10px 12px' }}>
+                <div key={label} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', background: 'rgba(15,23,42,0.7)', border: '1px solid var(--border)', borderRadius: '8px', padding: '10px 12px' }}>
                   <div style={{ minWidth: 0 }}>
                     <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>{label}</div>
                     <div style={{ fontFamily: 'monospace', fontSize: '0.88rem', wordBreak: 'break-all' }}>{val}</div>
@@ -302,7 +344,8 @@ export default function Companies() {
               Done
             </button>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
     </div>
   );

@@ -115,8 +115,41 @@ const resetCompanyAdminPassword = async (companyId, newPassword) => {
   };
 };
 
+const deleteCompany = async (id) => {
+  const company = await prisma.company.findUnique({
+    where: { id },
+    include: {
+      users: { select: { id: true, role: true } }
+    }
+  });
+
+  if (!company) {
+    throw new AppError('Company not found', 404);
+  }
+
+  if (company.users.some((u) => u.role === 'SUPERADMIN')) {
+    throw new AppError('Cannot delete a company containing a Super Admin account', 400);
+  }
+
+  await prisma.$transaction(async (tx) => {
+    await tx.machine.updateMany({
+      where: { companyId: id },
+      data: { companyId: null }
+    });
+    await tx.user.deleteMany({
+      where: { companyId: id, role: { not: 'SUPERADMIN' } }
+    });
+    await tx.company.delete({
+      where: { id }
+    });
+  });
+
+  return { id, name: company.name };
+};
+
 module.exports = {
   getCompanies,
   createCompany,
-  resetCompanyAdminPassword
+  resetCompanyAdminPassword,
+  deleteCompany
 };
