@@ -555,39 +555,39 @@ describe('Technical Hardening Security & Reliability Suite', () => {
         },
       });
 
-      // Rejects Super Admin email (case-insensitive)
+      // Rejects Super Admin email (case-insensitive) with generic message
       await expect(
         assertUniqueMachineAdminCredentials(makeMockPrisma(), { email: 'OWNER@PRINT-GO.CO.IN', env: mockEnv })
-      ).rejects.toThrow('cannot be the Super Admin email');
+      ).rejects.toThrow('This email is already in use. Please enter a different email address.');
 
-      // Rejects Super Admin password (env)
+      // Rejects Super Admin password (env) with generic message
       await expect(
         assertUniqueMachineAdminCredentials(makeMockPrisma(), { password: 'EnvSuperSecret!', env: mockEnv })
-      ).rejects.toThrow('same as the Super Admin password');
+      ).rejects.toThrow('This password is not allowed. Please choose a different unique password.');
 
-      // Rejects Super Admin password (DB hash)
+      // Rejects Super Admin password (DB hash) with identical generic message
       await expect(
         assertUniqueMachineAdminCredentials(
           makeMockPrisma(null, [{ id: 'sa-1', role: 'SUPERADMIN', password: superHash }]),
           { password: 'SuperSecret123!', env: mockEnv }
         )
-      ).rejects.toThrow('same as the Super Admin password');
+      ).rejects.toThrow('This password is not allowed. Please choose a different unique password.');
 
-      // Rejects duplicate email from another machine admin
+      // Rejects duplicate email from another machine admin with identical generic message
       await expect(
         assertUniqueMachineAdminCredentials(
           makeMockPrisma({ id: 'fr-1', role: 'FRANCHISEE' }, []),
           { email: 'buyer1@example.com', env: mockEnv }
         )
-      ).rejects.toThrow('unique email address');
+      ).rejects.toThrow('This email is already in use. Please enter a different email address.');
 
-      // Rejects duplicate password from another machine admin
+      // Rejects duplicate password from another machine admin with identical generic message
       await expect(
         assertUniqueMachineAdminCredentials(
           makeMockPrisma(null, [{ id: 'fr-1', role: 'FRANCHISEE', password: otherAdminHash }]),
           { password: 'BuyerOnePass!', env: mockEnv }
         )
-      ).rejects.toThrow('unique password');
+      ).rejects.toThrow('This password is not allowed. Please choose a different unique password.');
 
       // Allows unique email + unique password
       await expect(

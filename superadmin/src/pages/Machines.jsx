@@ -383,7 +383,7 @@ export default function Machines() {
                     <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>Machine Admin Password (optional — leave blank to auto-generate)</label>
                     <input type="text" minLength={6} value={adminPassword} onChange={e => setAdminPassword(e.target.value)} placeholder="Unique password (min 6 chars)" style={inputStyle} />
                     <p style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: '4px' }}>
-                      Cannot match Super Admin email/password or any other machine admin&apos;s credentials.
+                      Leave blank to auto-generate a strong unique password.
                     </p>
                   </div>
                 </>

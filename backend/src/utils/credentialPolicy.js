@@ -1,9 +1,12 @@
 const bcrypt = require('bcrypt');
 const AppError = require('./AppError');
 
+const GENERIC_EMAIL_ERROR = 'This email is already in use. Please enter a different email address.';
+const GENERIC_PASSWORD_ERROR = 'This password is not allowed. Please choose a different unique password.';
+
 /**
  * Ensures every machine admin (FRANCHISEE/STAFF) account has a unique email and
- * password that never matches the Super Admin account or another machine admin.
+ * password without revealing whether a rejected value matches Super Admin or another user.
  */
 async function assertUniqueMachineAdminCredentials(
   prismaClient,
@@ -14,7 +17,7 @@ async function assertUniqueMachineAdminCredentials(
     const superAdminEmail = (env.SEED_ADMIN_EMAIL || env.ADMIN_USER || '').trim().toLowerCase();
 
     if (superAdminEmail && normalizedEmail === superAdminEmail) {
-      throw new AppError('Machine admin email cannot be the Super Admin email', 400);
+      throw new AppError(GENERIC_EMAIL_ERROR, 400);
     }
 
     const emailWhere = {
@@ -30,10 +33,7 @@ async function assertUniqueMachineAdminCredentials(
     });
 
     if (existingEmailUser) {
-      if (existingEmailUser.role === 'SUPERADMIN') {
-        throw new AppError('Machine admin email cannot be the Super Admin email', 400);
-      }
-      throw new AppError('Each machine admin must have a unique email address', 400);
+      throw new AppError(GENERIC_EMAIL_ERROR, 400);
     }
   }
 
@@ -42,7 +42,7 @@ async function assertUniqueMachineAdminCredentials(
     const superAdminPass = (env.SEED_ADMIN_PASS || env.ADMIN_PASS || '').trim();
 
     if (superAdminPass && candidatePassword === superAdminPass) {
-      throw new AppError('Machine admin password cannot be the same as the Super Admin password', 400);
+      throw new AppError(GENERIC_PASSWORD_ERROR, 400);
     }
 
     const users = await prismaClient.user.findMany({
@@ -54,10 +54,7 @@ async function assertUniqueMachineAdminCredentials(
       if (!user.password) continue;
       const matches = await bcrypt.compare(candidatePassword, user.password);
       if (matches) {
-        if (user.role === 'SUPERADMIN') {
-          throw new AppError('Machine admin password cannot be the same as the Super Admin password', 400);
-        }
-        throw new AppError('Each machine admin must have a unique password (cannot reuse another admin password)', 400);
+        throw new AppError(GENERIC_PASSWORD_ERROR, 400);
       }
     }
   }

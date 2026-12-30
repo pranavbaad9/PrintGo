@@ -244,7 +244,7 @@ export default function Companies() {
             </button>
             <h2 style={{ marginBottom: '6px' }}>Add Company &amp; Machine Admin</h2>
             <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginBottom: '20px' }}>
-              Creates a unique <code>FRANCHISEE</code> login for the machine buyer or maintainer. Email and password cannot match Super Admin or any other machine admin.
+              Creates a unique <code>FRANCHISEE</code> login for the machine buyer or maintainer.
             </p>
             {formError && (
               <div style={{ background: 'rgba(239, 68, 68, 0.12)', color: '#f87171', padding: '10px 12px', borderRadius: '8px', marginBottom: '14px', fontSize: '0.85rem' }}>
@@ -290,7 +290,7 @@ export default function Companies() {
             </button>
             <h2 style={{ marginBottom: '6px' }}>Reset Password</h2>
             <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginBottom: '18px' }}>
-              {resetTarget.name} ({resetTarget.contactEmail}) — must be unique and cannot match Super Admin or any other machine admin password.
+              {resetTarget.name} ({resetTarget.contactEmail}) — choose a new unique password or leave blank to auto-generate.
             </p>
             {formError && (
               <div style={{ background: 'rgba(239, 68, 68, 0.12)', color: '#f87171', padding: '10px 12px', borderRadius: '8px', marginBottom: '14px', fontSize: '0.85rem' }}>
