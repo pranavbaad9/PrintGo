@@ -29,42 +29,75 @@ const getMachineById = async (id, user) => {
 };
 
 const createMachine = async (data) => {
-  const { name, location, companyId } = data;
+  const { name, location, companyId, status } = data;
+  if (companyId) {
+    const company = await prisma.company.findUnique({ where: { id: companyId } });
+    if (!company) throw new AppError('Assigned company not found', 404);
+  }
   const machineKey = crypto.randomBytes(32).toString('hex');
-  
+
   return await prisma.machine.create({
     data: {
-      name,
-      location,
+      name: name.trim(),
+      location: location.trim(),
       machineKey,
-      companyId,
-      status: 'INACTIVE'
+      companyId: companyId || null,
+      status: status || 'ACTIVE'
     },
     include: { company: true }
   });
 };
 
-const updateMachineStatus = async (id, status, io, user) => {
-  // Check permission first
+const updateMachine = async (id, updates, io, user) => {
   await getMachineById(id, user);
+
+  const data = {};
+  const isSuperadmin = !user || user.role === 'SUPERADMIN';
+
+  if (updates.status !== undefined) {
+    data.status = updates.status;
+  }
+
+  if (isSuperadmin) {
+    if (updates.name !== undefined) data.name = updates.name.trim();
+    if (updates.location !== undefined) data.location = updates.location.trim();
+    if (updates.companyId !== undefined) {
+      if (updates.companyId) {
+        const company = await prisma.company.findUnique({ where: { id: updates.companyId } });
+        if (!company) throw new AppError('Assigned company not found', 404);
+      }
+      data.companyId = updates.companyId || null;
+    }
+  } else if (updates.companyId !== undefined || updates.name !== undefined || updates.location !== undefined) {
+    throw new AppError('Only Super Admin can reassign or rename machines', 403);
+  }
+
+  if (Object.keys(data).length === 0) {
+    throw new AppError('No valid fields provided to update', 400);
+  }
 
   const machine = await prisma.machine.update({
     where: { id },
-    data: { status },
+    data,
     include: { company: true }
   });
-  
-  if (status === 'SUSPENDED') {
+
+  if (data.status === 'SUSPENDED' && io) {
     io.to(`machine_${id}`).emit('machine_suspended', { message: 'Your machine is suspended.' });
   }
-  
+
   return machine;
 };
+
+const updateMachineStatus = (id, status, io, user) => updateMachine(id, { status }, io, user);
 
 const getMachinesByCompany = async (companyId) => {
   return await prisma.machine.findMany({
     where: { companyId },
-    include: { printJobs: { take: 50, orderBy: { createdAt: 'desc' } } }
+    include: {
+      company: true,
+      printJobs: { take: 50, orderBy: { createdAt: 'desc' } }
+    }
   });
 };
 
@@ -72,6 +105,7 @@ module.exports = {
   getMachines,
   getMachineById,
   createMachine,
+  updateMachine,
   updateMachineStatus,
   getMachinesByCompany
 };

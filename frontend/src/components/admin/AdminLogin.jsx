@@ -18,8 +18,8 @@ export const AdminLogin = ({ onLogin, authError }) => {
         <div className="stat-icon" style={{ background: 'var(--primary-50)', width: 48, height: 48, margin: '0 auto 1.5rem' }}>
           <Lock size={24} style={{ color: 'var(--primary-color)' }} />
         </div>
-        <h2 className="text-2xl font-bold mb-2">Admin Login</h2>
-        <p className="text-muted mb-6">Enter your credentials to access the dashboard.</p>
+        <h2 className="text-2xl font-bold mb-2">Machine Admin Login</h2>
+        <p className="text-muted mb-6">Sign in with your Kiosk Operator / Franchisee credentials.</p>
         <form onSubmit={handleSubmit} style={{ display: 'flex', flexDirection: 'column', gap: '1rem' }}>
           <input 
             type="email" 

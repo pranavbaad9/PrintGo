@@ -107,7 +107,7 @@ export default function Dashboard() {
                     {job.status === 'FAILED' && (
                       <button 
                         onClick={async () => {
-                          if(window.confirm(`Process instant Cashfree refund for ₹${job.cost}?`)) {
+                          if(window.confirm(`Process instant Razorpay refund for ₹${job.cost}?`)) {
                             try {
                               await api.post(`/payments/refund/${job.shortId}`);
                               alert('Refund successful!');

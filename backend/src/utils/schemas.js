@@ -75,7 +75,8 @@ const createMachineSchema = z.object({
     name: z.string().min(1),
     location: z.string().min(1),
     type: z.enum(['KIOSK', 'COUNTER']).default('KIOSK'),
-    companyId: z.string().uuid().optional(),
+    status: z.enum(['ACTIVE', 'INACTIVE', 'SUSPENDED']).default('ACTIVE'),
+    companyId: z.string().uuid().nullable().optional(),
   }).strip(),
   query: z.any(),
   params: z.any(),
@@ -83,9 +84,10 @@ const createMachineSchema = z.object({
 
 const updateMachineSchema = z.object({
   body: z.object({
-    name: z.string().optional(),
-    location: z.string().optional(),
+    name: z.string().min(1).optional(),
+    location: z.string().min(1).optional(),
     status: z.enum(['ACTIVE', 'INACTIVE', 'SUSPENDED']).optional(),
+    companyId: z.string().uuid().nullable().optional(),
   }).strip(),
   query: z.any(),
   params: z.object({
@@ -102,12 +104,23 @@ const createCompanySchema = z.object({
     contactEmail: z.string().email().optional(),
     phone: z.string().min(1).optional(),
     contactPhone: z.string().min(1).optional(),
+    password: z.string().min(6).max(128).optional(),
   }).strip().refine(d => Boolean(d.email || d.contactEmail), {
     message: 'Company email is required',
     path: ['contactEmail'],
   }),
   query: z.any(),
   params: z.any(),
+});
+
+const resetCompanyPasswordSchema = z.object({
+  body: z.object({
+    password: z.string().min(6).max(128).optional(),
+  }).strip(),
+  query: z.any(),
+  params: z.object({
+    id: z.string().uuid(),
+  }).strip(),
 });
 
 // Subscriptions Schemas
@@ -137,6 +150,7 @@ module.exports = {
   createMachineSchema,
   updateMachineSchema,
   createCompanySchema,
+  resetCompanyPasswordSchema,
   createSubscriptionSchema,
   cancelSubscriptionSchema,
 };

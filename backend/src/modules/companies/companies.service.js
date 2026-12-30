@@ -22,23 +22,26 @@ const getCompanies = async () => {
 };
 
 const createCompany = async (data) => {
-  const name = data.name;
-  const contactEmail = data.contactEmail || data.email;
-  const contactPhone = data.contactPhone || data.phone || null;
+  const name = data.name.trim();
+  const contactEmail = (data.contactEmail || data.email).trim().toLowerCase();
+  const contactPhone = (data.contactPhone || data.phone || '').trim() || null;
 
-  const existingCompany = await prisma.company.findUnique({ where: { contactEmail } });
+  const existingCompany = await prisma.company.findFirst({
+    where: { contactEmail: { equals: contactEmail, mode: 'insensitive' } }
+  });
   if (existingCompany) {
     throw new AppError('Company with this email already exists', 400);
   }
 
-  const existingUser = await prisma.user.findUnique({ where: { email: contactEmail } });
+  const existingUser = await prisma.user.findFirst({
+    where: { email: { equals: contactEmail, mode: 'insensitive' } }
+  });
   if (existingUser) {
     throw new AppError('User account with this email already exists', 400);
   }
 
-  // Generate secure random initial password (16 characters)
-  const defaultPassword = crypto.randomBytes(8).toString('hex');
-  const hashedPassword = await bcrypt.hash(defaultPassword, 12);
+  const initialPassword = data.password ? data.password.trim() : crypto.randomBytes(8).toString('hex');
+  const hashedPassword = await bcrypt.hash(initialPassword, 12);
 
   const company = await prisma.company.create({
     data: {
@@ -68,10 +71,48 @@ const createCompany = async (data) => {
     }
   });
 
-  return { company, user: company.users[0], defaultPassword };
+  return { company, user: company.users[0], defaultPassword: initialPassword };
+};
+
+const resetCompanyAdminPassword = async (companyId, newPassword) => {
+  const company = await prisma.company.findUnique({
+    where: { id: companyId },
+    include: {
+      users: {
+        where: { role: 'FRANCHISEE' },
+        orderBy: { createdAt: 'asc' },
+        take: 1
+      }
+    }
+  });
+
+  if (!company) {
+    throw new AppError('Company not found', 404);
+  }
+
+  const adminUser = company.users[0];
+  if (!adminUser) {
+    throw new AppError('No machine admin account found for this company', 404);
+  }
+
+  const plainPassword = newPassword ? newPassword.trim() : crypto.randomBytes(8).toString('hex');
+  const hashedPassword = await bcrypt.hash(plainPassword, 12);
+
+  await prisma.user.update({
+    where: { id: adminUser.id },
+    data: { password: hashedPassword }
+  });
+
+  return {
+    companyId: company.id,
+    companyName: company.name,
+    email: adminUser.email,
+    password: plainPassword
+  };
 };
 
 module.exports = {
   getCompanies,
-  createCompany
+  createCompany,
+  resetCompanyAdminPassword
 };

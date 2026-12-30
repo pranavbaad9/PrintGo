@@ -15,8 +15,8 @@ function Sidebar() {
   return (
     <aside className="sidebar">
       <div className="sidebar-brand">
-        <MonitorSmartphone className="accent" size={28} />
-        PrintGo <span className="accent">Admin</span>
+        <img src="/favicon.png" alt="PrintGo" style={{ width: 28, height: 28, borderRadius: 7, objectFit: 'contain' }} />
+        PrintGo <span className="accent">Super Admin</span>
       </div>
       
       <div style={{ padding: '0 16px', marginBottom: '16px' }}>

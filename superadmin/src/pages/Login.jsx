@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
-import { MonitorSmartphone, Lock, Mail, AlertCircle } from 'lucide-react';
+import { Lock, Mail, AlertCircle } from 'lucide-react';
 
 export default function Login() {
   const [email, setEmail] = useState('');
@@ -30,11 +30,9 @@ export default function Login() {
     <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', minHeight: '100vh', width: '100vw' }}>
       <div className="glass-panel" style={{ width: '100%', maxWidth: '420px', padding: '40px' }}>
         <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', marginBottom: '32px' }}>
-          <div style={{ background: 'rgba(59, 130, 246, 0.1)', padding: '16px', borderRadius: '16px', marginBottom: '16px', color: 'var(--accent)' }}>
-            <MonitorSmartphone size={32} />
-          </div>
-          <h1 style={{ fontSize: '1.5rem', textAlign: 'center' }}>Super Admin Portal</h1>
-          <p style={{ color: 'var(--text-secondary)' }}>Sign in to manage the PrintGo platform</p>
+          <img src="/favicon.png" alt="PrintGo" style={{ width: 52, height: 52, borderRadius: 14, objectFit: 'contain', marginBottom: '16px' }} />
+          <h1 style={{ fontSize: '1.5rem', textAlign: 'center' }}>PrintGo Super Admin</h1>
+          <p style={{ color: 'var(--text-secondary)' }}>Platform owner portal</p>
         </div>
 
         {error && (

@@ -1,34 +1,139 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import { api } from '../context/AuthContext';
-import { Users, MonitorSmartphone } from 'lucide-react';
+import { Users, MonitorSmartphone, X, Copy, Check, KeyRound, Plus } from 'lucide-react';
+
+const inputStyle = {
+  width: '100%',
+  background: 'rgba(0, 0, 0, 0.25)',
+  border: '1px solid var(--border)',
+  borderRadius: '8px',
+  padding: '10px 12px',
+  color: 'white',
+  outline: 'none',
+  fontSize: '0.9rem',
+};
+
+const modalBackdropStyle = {
+  position: 'fixed',
+  inset: 0,
+  background: 'rgba(0, 0, 0, 0.65)',
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+  padding: '16px',
+  zIndex: 1000,
+};
 
 export default function Companies() {
   const [companies, setCompanies] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [showAdd, setShowAdd] = useState(false);
+  const [name, setName] = useState('');
+  const [contactEmail, setContactEmail] = useState('');
+  const [contactPhone, setContactPhone] = useState('');
+  const [password, setPassword] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [formError, setFormError] = useState('');
+  const [resetTarget, setResetTarget] = useState(null);
+  const [resetPasswordInput, setResetPasswordInput] = useState('');
+  const [credentials, setCredentials] = useState(null);
+  const [copiedField, setCopiedField] = useState('');
+
+  const fetchCompanies = useCallback(async () => {
+    try {
+      const res = await api.get('/admin/companies');
+      setCompanies(res.data.data.companies || []);
+    } catch (error) {
+      console.error('Failed to fetch companies', error);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    const fetchCompanies = async () => {
-      try {
-        const res = await api.get('/admin/companies');
-        setCompanies(res.data.data.companies);
-      } catch (error) {
-        console.error('Failed to fetch companies', error);
-      } finally {
-        setLoading(false);
-      }
-    };
     fetchCompanies();
-  }, []);
+  }, [fetchCompanies]);
+
+  const copyText = async (label, value) => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setCopiedField(label);
+      setTimeout(() => setCopiedField(''), 1800);
+    } catch {
+      // Clipboard API unavailable
+    }
+  };
+
+  const handleCreate = async (e) => {
+    e.preventDefault();
+    setFormError('');
+    setSubmitting(true);
+    try {
+      const payload = {
+        name: name.trim(),
+        contactEmail: contactEmail.trim().toLowerCase(),
+      };
+      if (contactPhone.trim()) payload.contactPhone = contactPhone.trim();
+      if (password.trim()) payload.password = password.trim();
+
+      const res = await api.post('/companies', payload);
+      setCredentials({
+        title: 'Machine Buyer / Admin Account Created',
+        companyName: res.data.company?.name || payload.name,
+        email: res.data.user?.email || payload.contactEmail,
+        password: res.data.defaultPassword,
+      });
+      setShowAdd(false);
+      setName('');
+      setContactEmail('');
+      setContactPhone('');
+      setPassword('');
+      await fetchCompanies();
+    } catch (err) {
+      setFormError(err.response?.data?.message || err.response?.data?.error || err.message || 'Failed to create company');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  const handleResetPassword = async (e) => {
+    e.preventDefault();
+    if (!resetTarget) return;
+    setFormError('');
+    setSubmitting(true);
+    try {
+      const payload = resetPasswordInput.trim() ? { password: resetPasswordInput.trim() } : {};
+      const res = await api.post(`/companies/${resetTarget.id}/reset-password`, payload);
+      setCredentials({
+        title: 'Machine Admin Password Reset',
+        companyName: res.data.companyName || resetTarget.name,
+        email: res.data.email,
+        password: res.data.password,
+      });
+      setResetTarget(null);
+      setResetPasswordInput('');
+    } catch (err) {
+      setFormError(err.response?.data?.message || err.response?.data?.error || err.message || 'Failed to reset password');
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   return (
     <div className="glass-panel">
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '32px' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '28px', gap: '12px', flexWrap: 'wrap' }}>
         <div>
-          <h1>Companies</h1>
-          <p className="subtitle" style={{ marginBottom: 0 }}>Manage all franchisee businesses.</p>
+          <h1>Companies &amp; Machine Admins</h1>
+          <p className="subtitle" style={{ marginBottom: 0 }}>
+            Create buyer/maintainer accounts for <span style={{ color: 'var(--accent)' }}>app.print-go.co.in/admin</span>.
+          </p>
         </div>
-        <button style={{ background: 'var(--accent)', color: 'white', border: 'none', padding: '10px 16px', borderRadius: '8px', cursor: 'pointer', fontWeight: '500' }}>
-          + Add Company
+        <button
+          type="button"
+          onClick={() => { setFormError(''); setShowAdd(true); }}
+          style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', background: 'var(--accent)', color: 'white', border: 'none', padding: '10px 16px', borderRadius: '8px', cursor: 'pointer', fontWeight: '600' }}
+        >
+          <Plus size={16} /> Add Company
         </button>
       </div>
 
@@ -40,44 +145,165 @@ export default function Companies() {
             <thead>
               <tr>
                 <th>Company Name</th>
-                <th>Contact</th>
+                <th>Machine Admin Login</th>
                 <th>Staff / Users</th>
                 <th>Kiosks</th>
-                <th>Created Date</th>
+                <th>Created</th>
+                <th>Actions</th>
               </tr>
             </thead>
             <tbody>
               {companies.map(company => (
                 <tr key={company.id}>
-                  <td style={{ fontWeight: '500' }}>{company.name}</td>
+                  <td style={{ fontWeight: '600' }}>{company.name}</td>
                   <td>
                     <div>{company.contactEmail}</div>
-                    <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>{company.contactPhone || 'N/A'}</div>
+                    <div style={{ fontSize: '0.75rem', color: 'var(--text-secondary)' }}>{company.contactPhone || 'No phone'}</div>
                   </td>
                   <td>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                       <Users size={16} color="var(--text-secondary)" />
-                      {company._count.users}
+                      {company._count?.users ?? 0}
                     </div>
                   </td>
                   <td>
                     <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                       <MonitorSmartphone size={16} color="var(--text-secondary)" />
-                      {company._count.machines}
+                      {company._count?.machines ?? 0}
                     </div>
                   </td>
                   <td>{new Date(company.createdAt).toLocaleDateString()}</td>
+                  <td>
+                    <button
+                      type="button"
+                      onClick={() => { setFormError(''); setResetPasswordInput(''); setResetTarget(company); }}
+                      style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', background: 'rgba(59, 130, 246, 0.15)', color: '#60a5fa', border: '1px solid rgba(59, 130, 246, 0.3)', padding: '6px 10px', borderRadius: '6px', cursor: 'pointer', fontSize: '0.8rem', fontWeight: 500 }}
+                    >
+                      <KeyRound size={14} /> Reset Password
+                    </button>
+                  </td>
                 </tr>
               ))}
               {companies.length === 0 && (
                 <tr>
-                  <td colSpan="5" style={{ textAlign: 'center', padding: '24px', color: 'var(--text-secondary)' }}>No companies found.</td>
+                  <td colSpan="6" style={{ textAlign: 'center', padding: '28px', color: 'var(--text-secondary)' }}>
+                    No machine buyer / franchisee companies yet. Click &ldquo;Add Company&rdquo; to create one.
+                  </td>
                 </tr>
               )}
             </tbody>
           </table>
         )}
       </div>
+
+      {showAdd && (
+        <div style={modalBackdropStyle}>
+          <div className="glass-panel" style={{ width: '100%', maxWidth: '460px', padding: '24px', position: 'relative' }}>
+            <button type="button" onClick={() => setShowAdd(false)} style={{ position: 'absolute', top: '16px', right: '16px', background: 'transparent', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+              <X size={20} />
+            </button>
+            <h2 style={{ marginBottom: '6px' }}>Add Company &amp; Machine Admin</h2>
+            <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginBottom: '20px' }}>
+              Creates a <code>FRANCHISEE</code> login for the machine buyer or maintainer.
+            </p>
+            {formError && (
+              <div style={{ background: 'rgba(239, 68, 68, 0.12)', color: '#f87171', padding: '10px 12px', borderRadius: '8px', marginBottom: '14px', fontSize: '0.85rem' }}>
+                {formError}
+              </div>
+            )}
+            <form onSubmit={handleCreate} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>Company / Buyer Name *</label>
+                <input required value={name} onChange={e => setName(e.target.value)} placeholder="e.g. Campus Xerox Hub" style={inputStyle} />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>Machine Admin Email *</label>
+                <input required type="email" value={contactEmail} onChange={e => setContactEmail(e.target.value)} placeholder="owner@example.com" style={inputStyle} />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>Phone (optional)</label>
+                <input value={contactPhone} onChange={e => setContactPhone(e.target.value)} placeholder="+91 98xxxxxxxx" style={inputStyle} />
+              </div>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>Initial Password (optional — leave blank to auto-generate)</label>
+                <input type="text" minLength={6} value={password} onChange={e => setPassword(e.target.value)} placeholder="Min 6 characters or leave blank" style={inputStyle} />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px', marginTop: '6px' }}>
+                <button type="button" onClick={() => setShowAdd(false)} style={{ background: 'transparent', border: '1px solid var(--border)', color: 'var(--text-secondary)', padding: '9px 14px', borderRadius: '8px', cursor: 'pointer' }}>
+                  Cancel
+                </button>
+                <button type="submit" disabled={submitting} style={{ background: 'var(--accent)', color: 'white', border: 'none', padding: '9px 16px', borderRadius: '8px', cursor: submitting ? 'not-allowed' : 'pointer', fontWeight: 600 }}>
+                  {submitting ? 'Creating...' : 'Create Account'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {resetTarget && (
+        <div style={modalBackdropStyle}>
+          <div className="glass-panel" style={{ width: '100%', maxWidth: '420px', padding: '24px', position: 'relative' }}>
+            <button type="button" onClick={() => setResetTarget(null)} style={{ position: 'absolute', top: '16px', right: '16px', background: 'transparent', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}>
+              <X size={20} />
+            </button>
+            <h2 style={{ marginBottom: '6px' }}>Reset Password</h2>
+            <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginBottom: '18px' }}>
+              {resetTarget.name} ({resetTarget.contactEmail})
+            </p>
+            {formError && (
+              <div style={{ background: 'rgba(239, 68, 68, 0.12)', color: '#f87171', padding: '10px 12px', borderRadius: '8px', marginBottom: '14px', fontSize: '0.85rem' }}>
+                {formError}
+              </div>
+            )}
+            <form onSubmit={handleResetPassword} style={{ display: 'flex', flexDirection: 'column', gap: '14px' }}>
+              <div>
+                <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>New Password (optional — leave blank to auto-generate)</label>
+                <input type="text" minLength={6} value={resetPasswordInput} onChange={e => setResetPasswordInput(e.target.value)} placeholder="Min 6 characters or leave blank" style={inputStyle} />
+              </div>
+              <div style={{ display: 'flex', justifyContent: 'flex-end', gap: '10px' }}>
+                <button type="button" onClick={() => setResetTarget(null)} style={{ background: 'transparent', border: '1px solid var(--border)', color: 'var(--text-secondary)', padding: '9px 14px', borderRadius: '8px', cursor: 'pointer' }}>
+                  Cancel
+                </button>
+                <button type="submit" disabled={submitting} style={{ background: 'var(--accent)', color: 'white', border: 'none', padding: '9px 16px', borderRadius: '8px', cursor: submitting ? 'not-allowed' : 'pointer', fontWeight: 600 }}>
+                  {submitting ? 'Updating...' : 'Reset Password'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {credentials && (
+        <div style={modalBackdropStyle}>
+          <div className="glass-panel" style={{ width: '100%', maxWidth: '460px', padding: '24px' }}>
+            <h2 style={{ marginBottom: '6px' }}>{credentials.title}</h2>
+            <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginBottom: '16px' }}>
+              Share these credentials privately with <strong>{credentials.companyName}</strong>. The password is shown only once.
+            </p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '18px' }}>
+              {[
+                ['Login URL', 'https://app.print-go.co.in/admin'],
+                ['Email', credentials.email],
+                ['Password', credentials.password],
+              ].map(([label, val]) => (
+                <div key={label} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', background: 'rgba(0,0,0,0.28)', border: '1px solid var(--border)', borderRadius: '8px', padding: '10px 12px' }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>{label}</div>
+                    <div style={{ fontFamily: 'monospace', fontSize: '0.88rem', wordBreak: 'break-all' }}>{val}</div>
+                  </div>
+                  <button type="button" onClick={() => copyText(label, val)} style={{ background: 'rgba(255,255,255,0.08)', border: 'none', color: 'white', borderRadius: '6px', padding: '6px 8px', cursor: 'pointer', flexShrink: 0 }}>
+                    {copiedField === label ? <Check size={14} color="#4ade80" /> : <Copy size={14} />}
+                  </button>
+                </div>
+              ))}
+            </div>
+            <button type="button" onClick={() => setCredentials(null)} style={{ width: '100%', background: 'var(--accent)', color: 'white', border: 'none', padding: '10px', borderRadius: '8px', cursor: 'pointer', fontWeight: 600 }}>
+              Done
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

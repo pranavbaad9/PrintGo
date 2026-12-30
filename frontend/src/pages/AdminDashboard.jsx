@@ -14,6 +14,7 @@ const AdminDashboard = () => {
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [authError, setAuthError] = useState('');
   const [userRole, setUserRole] = useState(null);
+  const [companyName, setCompanyName] = useState('');
   const [jobs, setJobs] = useState([]);
   const [machines, setMachines] = useState([]);
   const [printerStatus, setPrinterStatus] = useState({ isError: false, message: 'Online' });
@@ -33,6 +34,7 @@ const AdminDashboard = () => {
       const role = res.data.user.role;
       setIsAuthenticated(true);
       setUserRole(role);
+      setCompanyName(res.data.user.company?.name || '');
 
       if (role === 'SUPERADMIN' || role === 'FRANCHISEE') {
         fetchJobs();
@@ -55,6 +57,7 @@ const AdminDashboard = () => {
         axios.defaults.headers.common['Authorization'] = `Bearer ${response.data.token}`;
         setIsAuthenticated(true);
         setUserRole(role);
+        setCompanyName(response.data.user.company?.name || '');
 
         if (role === 'SUPERADMIN' || role === 'FRANCHISEE') {
           fetchJobs();
@@ -62,7 +65,7 @@ const AdminDashboard = () => {
         }
       }
     } catch (err) {
-      setAuthError(err.response?.data?.error || 'Login failed');
+      setAuthError(err.response?.data?.message || err.response?.data?.error || 'Login failed');
     }
   };
 
@@ -103,6 +106,7 @@ const AdminDashboard = () => {
     delete axios.defaults.headers.common['Authorization'];
     setIsAuthenticated(false);
     setUserRole(null);
+    setCompanyName('');
     setJobs([]);
     setMachines([]);
   };
@@ -180,7 +184,21 @@ const AdminDashboard = () => {
       {/* Header */}
       <div className="flex justify-between items-center mb-6" style={{ flexWrap: 'wrap', gap: '0.75rem' }}>
         <div>
-          <h2 className="text-2xl font-bold">Enterprise Dashboard</h2>
+          <h2 className="text-2xl font-bold">
+            {userRole === 'SUPERADMIN'
+              ? 'Machine Dashboard (Super Admin View)'
+              : companyName
+                ? `Machine Admin — ${companyName}`
+                : 'Machine Admin Dashboard'}
+          </h2>
+          {userRole === 'SUPERADMIN' && (
+            <p className="text-xs text-muted" style={{ marginBottom: '0.2rem' }}>
+              Manage buyers &amp; provision kiosks at{' '}
+              <a href="https://admin.print-go.co.in" target="_blank" rel="noreferrer" style={{ color: 'var(--primary-color)', fontWeight: 600 }}>
+                admin.print-go.co.in
+              </a>
+            </p>
+          )}
           {printerStatus.isError ? (
              <p className="text-sm font-medium" style={{ color: 'var(--error-500)' }}>⚠️ Printer Status: {printerStatus.message}</p>
           ) : (

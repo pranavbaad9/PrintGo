@@ -89,7 +89,7 @@ const AppLayout = ({ children }) => {
           <Link
             to="/admin"
             className="btn"
-            style={{ fontSize: '0.8125rem', padding: '0.5rem 1rem' }}
+            style={{ fontSize: '0.8125rem', padding: '0.5rem 1rem', textDecoration: 'none' }}
           >
             Admin
           </Link>
