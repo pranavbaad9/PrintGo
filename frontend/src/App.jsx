@@ -1,6 +1,6 @@
 import React, { Suspense } from 'react';
 import { BrowserRouter as Router, Routes, Route, Link, useLocation } from 'react-router-dom';
-import { Printer, Loader } from 'lucide-react';
+import { Loader } from 'lucide-react';
 
 const KioskView = React.lazy(() => import('./pages/KioskView'));
 const MobileView = React.lazy(() => import('./pages/MobileView'));
@@ -50,25 +50,24 @@ const AppLayout = ({ children }) => {
   const location = useLocation();
   const isAdmin = location.pathname.startsWith('/admin');
   const isMobile = location.pathname.startsWith('/m/');
+  const isKiosk = location.pathname === '/' || location.pathname === '/kiosk';
 
   return (
-    <div className="container" style={isMobile ? { padding: 0, maxWidth: '100%' } : {}}>
+    <div
+      className={isKiosk ? 'container kiosk-shell' : 'container'}
+      style={isMobile ? { padding: 0, maxWidth: '100%' } : {}}
+    >
       <header className="app-header" style={isMobile ? { padding: '0.75rem 1rem' } : {}}>
         <Link 
           to={isMobile ? "#" : "/kiosk"} 
           className="logo" 
           style={{ textDecoration: 'none', pointerEvents: isMobile ? 'none' : 'auto' }}
         >
-          <div style={{
-            background: 'var(--primary-gradient)',
-            borderRadius: 'var(--radius-md)',
-            padding: '6px',
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center'
-          }}>
-            <Printer size={22} color="white" />
-          </div>
+          <img
+            src="/favicon.png"
+            alt="PrintGo"
+            style={{ width: 34, height: 34, borderRadius: 9, objectFit: 'contain' }}
+          />
           <span style={{ color: 'var(--text-main)' }}>
             Print<span style={{ color: 'var(--primary-color)' }}>Go</span>
           </span>
