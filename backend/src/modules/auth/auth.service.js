@@ -14,8 +14,14 @@ const login = async (email, password) => {
     throw new AppError('Please provide email and password', 400);
   }
 
-  const user = await prisma.user.findUnique({
-    where: { email },
+  const normalizedEmail = String(email).trim().toLowerCase();
+  const user = await prisma.user.findFirst({
+    where: {
+      email: {
+        equals: normalizedEmail,
+        mode: 'insensitive'
+      }
+    },
     include: { company: true }
   });
 

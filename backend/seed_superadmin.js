@@ -3,7 +3,7 @@ const { PrismaClient } = require('@prisma/client');
 const bcrypt = require('bcrypt');
 
 async function seedSuperadmin(prismaClient = new PrismaClient(), env = process.env) {
-  const email = env.SEED_ADMIN_EMAIL || env.ADMIN_USER;
+  const email = (env.SEED_ADMIN_EMAIL || env.ADMIN_USER || '').trim().toLowerCase();
   const password = env.SEED_ADMIN_PASS || env.ADMIN_PASS;
   const name = env.SEED_ADMIN_NAME || 'Global Super Admin';
 
