@@ -85,10 +85,9 @@ exports.getAllMachines = async (req, res, next) => {
 // @access  Private (SUPERADMIN only)
 exports.getSettings = async (req, res, next) => {
   try {
-    const [companies, machines, activeSubscriptions] = await Promise.all([
+    const [companies, machines] = await Promise.all([
       prisma.company.count(),
       prisma.machine.count(),
-      prisma.subscription.count({ where: { status: 'ACTIVE' } }),
     ]);
 
     res.status(200).json({
@@ -103,12 +102,12 @@ exports.getSettings = async (req, res, next) => {
         razorpayConfigured: Boolean(process.env.RAZORPAY_KEY_ID && process.env.RAZORPAY_KEY_SECRET),
         razorpayWebhookConfigured: Boolean(process.env.RAZORPAY_WEBHOOK_SECRET),
         s3Configured: Boolean(process.env.AWS_S3_BUCKET),
+        s3Bucket: process.env.AWS_S3_BUCKET || null,
         redisStatus: isRedisAvailable() ? 'connected' : 'fallback',
         pricingRates: RATES,
         counts: {
           companies,
           machines,
-          activeSubscriptions,
         },
       },
     });

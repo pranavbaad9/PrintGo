@@ -56,9 +56,13 @@ export default function Settings() {
                 <span style={{ color: 'var(--text-secondary)' }}>Razorpay Webhook</span>
                 <StatusPill ok={settings.razorpayWebhookConfigured} okText="Configured" failText="Missing" />
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.85rem' }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.85rem', gap: '8px' }}>
                 <span style={{ color: 'var(--text-secondary)' }}>S3 Storage</span>
-                <StatusPill ok={settings.s3Configured} okText="Connected" failText="Local Fallback" />
+                <StatusPill
+                  ok={settings.s3Configured}
+                  okText={settings.s3Bucket ? `Connected (${settings.s3Bucket})` : 'Connected'}
+                  failText="Local Fallback"
+                />
               </div>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.85rem' }}>
                 <span style={{ color: 'var(--text-secondary)' }}>Redis Queue</span>
@@ -83,7 +87,7 @@ export default function Settings() {
                 <strong>₹{settings.pricingRates?.COLOR_PER_SIDE} / side</strong>
               </div>
               <div style={{ borderTop: '1px solid var(--border)', paddingTop: '10px', fontSize: '0.8rem', color: 'var(--text-secondary)' }}>
-                {settings.counts?.companies ?? 0} companies · {settings.counts?.machines ?? 0} machines · {settings.counts?.activeSubscriptions ?? 0} active subscriptions
+                {settings.counts?.companies ?? 0} machine owners · {settings.counts?.machines ?? 0} machines deployed
               </div>
             </div>
           </div>

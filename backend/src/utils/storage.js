@@ -1,4 +1,4 @@
-const { S3Client, DeleteObjectCommand } = require('@aws-sdk/client-s3');
+const { S3Client, DeleteObjectCommand, GetObjectCommand } = require('@aws-sdk/client-s3');
 const multer = require('multer');
 const multerS3 = require('multer-s3');
 const path = require('path');
@@ -86,6 +86,13 @@ const resolveUploadedFileUrl = (req) => {
   if (useS3 && process.env.S3_PUBLIC_URL && req.file?.key) {
     return `${process.env.S3_PUBLIC_URL.replace(/\/+$/, '')}/${req.file.key}`;
   }
+  if (useS3 && req.file?.key) {
+    const baseName = path.basename(req.file.key);
+    if (process.env.PUBLIC_API_URL) {
+      return `${process.env.PUBLIC_API_URL.replace(/\/+$/, '')}/uploads/${baseName}`;
+    }
+    return `${req.protocol}://${req.get('host')}/uploads/${baseName}`;
+  }
   if (req.file?.location) {
     return req.file.location;
   }
@@ -93,6 +100,49 @@ const resolveUploadedFileUrl = (req) => {
     return `${process.env.PUBLIC_API_URL.replace(/\/+$/, '')}/uploads/${req.file.filename}`;
   }
   return `${req.protocol}://${req.get('host')}/uploads/${req.file.filename}`;
+};
+
+const getObjectStream = async (key) => {
+  if (!useS3 || !s3Client) {
+    throw new Error('S3 object storage is not configured');
+  }
+  const response = await s3Client.send(new GetObjectCommand({
+    Bucket: S3_BUCKET,
+    Key: key,
+  }));
+  return {
+    stream: response.Body,
+    contentType: response.ContentType,
+  };
+};
+
+const getObjectBuffer = async (key) => {
+  const { stream } = await getObjectStream(key);
+  const bytes = await stream.transformToByteArray();
+  return Buffer.from(bytes);
+};
+
+const extractS3Key = (filename) => {
+  if (!filename) return null;
+  if (isRemoteObjectUrl(filename)) {
+    const url = new URL(filename);
+    let key = url.pathname.replace(/^\/+/, '');
+    if (process.env.S3_FORCE_PATH_STYLE !== 'false' && key.startsWith(`${S3_BUCKET}/`)) {
+      key = key.slice(S3_BUCKET.length + 1);
+    }
+    return key || null;
+  }
+  try {
+    const pathname = filename.startsWith('http://') || filename.startsWith('https://')
+      ? new URL(filename).pathname
+      : filename;
+    if (pathname.startsWith('/uploads/')) {
+      return `uploads/${path.basename(pathname)}`;
+    }
+  } catch {
+    return null;
+  }
+  return `uploads/${path.basename(filename)}`;
 };
 
 const isRemoteObjectUrl = (filename) => {
@@ -122,24 +172,21 @@ const deleteFile = async (filename) => {
   if (!filename) return;
 
   try {
-    if (isRemoteObjectUrl(filename)) {
-      if (!useS3) {
-        logger.warn(`Cannot delete remote object ${filename} because object storage is not configured`);
-        return;
+    if (useS3) {
+      const key = extractS3Key(filename);
+      if (key) {
+        await s3Client.send(new DeleteObjectCommand({
+          Bucket: S3_BUCKET,
+          Key: key
+        }));
+        logger.info(`Deleted object storage file: ${key}`);
       }
+    } else if (isRemoteObjectUrl(filename)) {
+      logger.warn(`Cannot delete remote object ${filename} because object storage is not configured`);
+      return;
+    }
 
-      const url = new URL(filename);
-      let key = url.pathname.replace(/^\/+/, '');
-      if (process.env.S3_FORCE_PATH_STYLE !== 'false' && key.startsWith(`${S3_BUCKET}/`)) {
-        key = key.slice(S3_BUCKET.length + 1);
-      }
-
-      await s3Client.send(new DeleteObjectCommand({
-        Bucket: S3_BUCKET,
-        Key: key
-      }));
-      logger.info(`Deleted object storage file: ${key}`);
-    } else {
+    if (!isRemoteObjectUrl(filename)) {
       const filePath = filename.startsWith('/uploads/')
         ? path.join(__dirname, '..', '..', filename)
         : path.join(__dirname, '..', '..', 'uploads', path.basename(filename));
@@ -159,6 +206,10 @@ const deleteFile = async (filename) => {
 module.exports = {
   getStorage,
   resolveUploadedFileUrl,
+  getObjectStream,
+  getObjectBuffer,
+  extractS3Key,
   deleteFile,
-  useS3
+  useS3,
+  S3_BUCKET
 };

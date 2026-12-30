@@ -3,7 +3,7 @@ const path = require('path');
 const { Queue, QueueEvents } = require('bullmq');
 const { connection, isRedisAvailable } = require('../../services/redisClient');
 const { signFileToken } = require('../../utils/fileToken');
-const { resolveUploadedFileUrl } = require('../../utils/storage');
+const { resolveUploadedFileUrl, useS3, getObjectBuffer } = require('../../utils/storage');
 const uploadService = require('./upload.service');
 
 let uploadQueue = null;
@@ -37,6 +37,8 @@ const handleUpload = async (req, res, next) => {
     let localBuffer = null;
     if (!isEncrypted && req.file.path && fs.existsSync(req.file.path)) {
       localBuffer = await fs.promises.readFile(req.file.path);
+    } else if (!isEncrypted && useS3 && req.file.key) {
+      localBuffer = await getObjectBuffer(req.file.key);
     }
 
     let pages = 1;

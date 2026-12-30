@@ -659,5 +659,34 @@ describe('Technical Hardening Security & Reliability Suite', () => {
       expect(deriveMachineHealth({ isError: true, errorMessage: 'Out of Paper' })).toBe('PAPER_OUT');
       expect(deriveMachineHealth({ isError: true, errorMessage: 'Paper Jam' })).toBe('ERROR');
     });
+
+    it('resolves private S3 upload keys cleanly via backend /uploads/:filename proxy', () => {
+      const origBucket = process.env.AWS_S3_BUCKET;
+      const origPublicApi = process.env.PUBLIC_API_URL;
+      const origS3Pub = process.env.S3_PUBLIC_URL;
+      const origForcePath = process.env.S3_FORCE_PATH_STYLE;
+
+      process.env.AWS_S3_BUCKET = 'printgo-production-documents-ap-south-1';
+      process.env.PUBLIC_API_URL = 'https://api.print-go.co.in';
+      delete process.env.S3_PUBLIC_URL;
+      process.env.S3_FORCE_PATH_STYLE = 'true';
+
+      jest.isolateModules(() => {
+        const s3Storage = jest.requireActual('../src/utils/storage');
+        expect(s3Storage.useS3).toBe(true);
+        expect(s3Storage.resolveUploadedFileUrl({
+          protocol: 'https',
+          get: () => 'internal:5000',
+          file: { key: 'uploads/abc-123.pdf' },
+        })).toBe('https://api.print-go.co.in/uploads/abc-123.pdf');
+        expect(s3Storage.extractS3Key('https://api.print-go.co.in/uploads/abc-123.pdf')).toBe('uploads/abc-123.pdf');
+        expect(s3Storage.extractS3Key('/uploads/xyz-789.pdf')).toBe('uploads/xyz-789.pdf');
+      });
+
+      if (origBucket === undefined) delete process.env.AWS_S3_BUCKET; else process.env.AWS_S3_BUCKET = origBucket;
+      if (origPublicApi === undefined) delete process.env.PUBLIC_API_URL; else process.env.PUBLIC_API_URL = origPublicApi;
+      if (origS3Pub === undefined) delete process.env.S3_PUBLIC_URL; else process.env.S3_PUBLIC_URL = origS3Pub;
+      if (origForcePath === undefined) delete process.env.S3_FORCE_PATH_STYLE; else process.env.S3_FORCE_PATH_STYLE = origForcePath;
+    });
   });
 });

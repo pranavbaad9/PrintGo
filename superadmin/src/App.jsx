@@ -1,11 +1,10 @@
 import React from 'react';
 import { BrowserRouter, Routes, Route, Link, useLocation, Navigate } from 'react-router-dom';
-import { LayoutDashboard, Building2, MonitorSmartphone, CreditCard, Settings, LogOut } from 'lucide-react';
+import { LayoutDashboard, Building2, MonitorSmartphone, Settings, LogOut } from 'lucide-react';
 import Dashboard from './pages/Dashboard';
 import Login from './pages/Login';
 import Companies from './pages/Companies';
 import Machines from './pages/Machines';
-import Subscriptions from './pages/Subscriptions';
 import SettingsPage from './pages/Settings';
 import { AuthProvider, useAuth } from './context/AuthContext';
 
@@ -38,10 +37,6 @@ function Sidebar() {
         <Link to="/machines" className={`nav-item ${isActive('/machines') ? 'active' : ''}`}>
           <MonitorSmartphone size={20} />
           Machines
-        </Link>
-        <Link to="/subscriptions" className={`nav-item ${isActive('/subscriptions') ? 'active' : ''}`}>
-          <CreditCard size={20} />
-          Subscriptions
         </Link>
         <Link to="/settings" className={`nav-item ${isActive('/settings') ? 'active' : ''}`}>
           <Settings size={20} />
@@ -104,11 +99,7 @@ function App() {
               <AdminLayout><Machines /></AdminLayout>
             </ProtectedRoute>
           } />
-          <Route path="/subscriptions" element={
-            <ProtectedRoute>
-              <AdminLayout><Subscriptions /></AdminLayout>
-            </ProtectedRoute>
-          } />
+          <Route path="/subscriptions" element={<Navigate to="/" replace />} />
           <Route path="/settings" element={
             <ProtectedRoute>
               <AdminLayout><SettingsPage /></AdminLayout>

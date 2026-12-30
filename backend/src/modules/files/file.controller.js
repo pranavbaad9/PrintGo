@@ -2,6 +2,7 @@ const path = require('path');
 const fs = require('fs');
 const prisma = require('../../utils/prisma');
 const AppError = require('../../utils/AppError');
+const { useS3, getObjectStream } = require('../../utils/storage');
 
 const serveDocument = async (req, res, next) => {
   try {
@@ -55,6 +56,29 @@ const serveDocument = async (req, res, next) => {
 
     if (!isAuthorized) {
       return next(new AppError('Access denied: You do not have permission to view this file', 403));
+    }
+
+    if (useS3) {
+      try {
+        const s3Key = `uploads/${filename}`;
+        const { stream, contentType } = await getObjectStream(s3Key);
+        res.setHeader('Content-Type', contentType || document.mimetype || 'application/octet-stream');
+        stream.on('error', (streamErr) => {
+          if (!res.headersSent) {
+            next(streamErr);
+          } else {
+            res.end();
+          }
+        });
+        stream.pipe(res);
+        return;
+      } catch (s3Err) {
+        const code = s3Err?.name || s3Err?.Code || s3Err?.$metadata?.httpStatusCode;
+        if (code !== 'NoSuchKey' && code !== 404) {
+          return next(s3Err);
+        }
+        // Fallback to local disk if file was uploaded before S3 was enabled
+      }
     }
 
     const uploadsDir = path.join(__dirname, '../../../uploads');
