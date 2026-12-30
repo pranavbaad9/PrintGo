@@ -526,5 +526,66 @@ describe('Technical Hardening Security & Reliability Suite', () => {
       if (origS3Pub === undefined) delete process.env.S3_PUBLIC_URL; else process.env.S3_PUBLIC_URL = origS3Pub;
       if (origTrustedHosts === undefined) delete process.env.TRUSTED_FILE_HOSTS; else process.env.TRUSTED_FILE_HOSTS = origTrustedHosts;
     });
+
+    it('enforces unique per-machine admin email and password separate from Super Admin', async () => {
+      const bcrypt = require('bcrypt');
+      const { assertUniqueMachineAdminCredentials } = require('../src/utils/credentialPolicy');
+
+      const superHash = await bcrypt.hash('SuperSecret123!', 4);
+      const otherAdminHash = await bcrypt.hash('BuyerOnePass!', 4);
+      const mockEnv = { SEED_ADMIN_EMAIL: 'owner@print-go.co.in', SEED_ADMIN_PASS: 'EnvSuperSecret!' };
+
+      const makeMockPrisma = (emailHit = null, users = []) => ({
+        user: {
+          findFirst: jest.fn().mockResolvedValue(emailHit),
+          findMany: jest.fn().mockResolvedValue(users),
+        },
+      });
+
+      // Rejects Super Admin email (case-insensitive)
+      await expect(
+        assertUniqueMachineAdminCredentials(makeMockPrisma(), { email: 'OWNER@PRINT-GO.CO.IN', env: mockEnv })
+      ).rejects.toThrow('cannot be the Super Admin email');
+
+      // Rejects Super Admin password (env)
+      await expect(
+        assertUniqueMachineAdminCredentials(makeMockPrisma(), { password: 'EnvSuperSecret!', env: mockEnv })
+      ).rejects.toThrow('same as the Super Admin password');
+
+      // Rejects Super Admin password (DB hash)
+      await expect(
+        assertUniqueMachineAdminCredentials(
+          makeMockPrisma(null, [{ id: 'sa-1', role: 'SUPERADMIN', password: superHash }]),
+          { password: 'SuperSecret123!', env: mockEnv }
+        )
+      ).rejects.toThrow('same as the Super Admin password');
+
+      // Rejects duplicate email from another machine admin
+      await expect(
+        assertUniqueMachineAdminCredentials(
+          makeMockPrisma({ id: 'fr-1', role: 'FRANCHISEE' }, []),
+          { email: 'buyer1@example.com', env: mockEnv }
+        )
+      ).rejects.toThrow('unique email address');
+
+      // Rejects duplicate password from another machine admin
+      await expect(
+        assertUniqueMachineAdminCredentials(
+          makeMockPrisma(null, [{ id: 'fr-1', role: 'FRANCHISEE', password: otherAdminHash }]),
+          { password: 'BuyerOnePass!', env: mockEnv }
+        )
+      ).rejects.toThrow('unique password');
+
+      // Allows unique email + unique password
+      await expect(
+        assertUniqueMachineAdminCredentials(
+          makeMockPrisma(null, [
+            { id: 'sa-1', role: 'SUPERADMIN', password: superHash },
+            { id: 'fr-1', role: 'FRANCHISEE', password: otherAdminHash },
+          ]),
+          { email: 'buyer2@example.com', password: 'UniqueBuyerTwoPass!', env: mockEnv }
+        )
+      ).resolves.toBeUndefined();
+    });
   });
 });

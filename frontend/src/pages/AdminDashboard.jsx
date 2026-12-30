@@ -32,11 +32,20 @@ const AdminDashboard = () => {
     try {
       const res = await axios.get(`${API_URL}/api/auth/me`);
       const role = res.data.user.role;
+      if (role === 'SUPERADMIN') {
+        localStorage.removeItem('adminToken');
+        delete axios.defaults.headers.common['Authorization'];
+        setIsAuthenticated(false);
+        setUserRole(null);
+        setCompanyName('');
+        setAuthError('Super Admin accounts cannot sign in here. Use admin.print-go.co.in for Super Admin, or sign in with a dedicated Machine Admin account.');
+        return;
+      }
       setIsAuthenticated(true);
       setUserRole(role);
       setCompanyName(res.data.user.company?.name || '');
 
-      if (role === 'SUPERADMIN' || role === 'FRANCHISEE') {
+      if (role === 'FRANCHISEE' || role === 'STAFF') {
         fetchJobs();
         fetchMachines(role);
       }
@@ -53,13 +62,22 @@ const AdminDashboard = () => {
       const response = await axios.post(`${API_URL}/api/auth/login`, { email, password });
       if (response.data.success) {
         const role = response.data.user.role;
+        if (role === 'SUPERADMIN') {
+          localStorage.removeItem('adminToken');
+          delete axios.defaults.headers.common['Authorization'];
+          setIsAuthenticated(false);
+          setUserRole(null);
+          setCompanyName('');
+          setAuthError('Super Admin accounts cannot sign in here. Use admin.print-go.co.in for Super Admin, or sign in with a dedicated Machine Admin account.');
+          return;
+        }
         localStorage.setItem('adminToken', response.data.token);
         axios.defaults.headers.common['Authorization'] = `Bearer ${response.data.token}`;
         setIsAuthenticated(true);
         setUserRole(role);
         setCompanyName(response.data.user.company?.name || '');
 
-        if (role === 'SUPERADMIN' || role === 'FRANCHISEE') {
+        if (role === 'FRANCHISEE' || role === 'STAFF') {
           fetchJobs();
           fetchMachines(role);
         }
@@ -185,20 +203,10 @@ const AdminDashboard = () => {
       <div className="flex justify-between items-center mb-6" style={{ flexWrap: 'wrap', gap: '0.75rem' }}>
         <div>
           <h2 className="text-2xl font-bold">
-            {userRole === 'SUPERADMIN'
-              ? 'Machine Dashboard (Super Admin View)'
-              : companyName
-                ? `Machine Admin — ${companyName}`
-                : 'Machine Admin Dashboard'}
+            {companyName
+              ? `Machine Admin — ${companyName}`
+              : 'Machine Admin Dashboard'}
           </h2>
-          {userRole === 'SUPERADMIN' && (
-            <p className="text-xs text-muted" style={{ marginBottom: '0.2rem' }}>
-              Manage buyers &amp; provision kiosks at{' '}
-              <a href="https://admin.print-go.co.in" target="_blank" rel="noreferrer" style={{ color: 'var(--primary-color)', fontWeight: 600 }}>
-                admin.print-go.co.in
-              </a>
-            </p>
-          )}
           {printerStatus.isError ? (
              <p className="text-sm font-medium" style={{ color: 'var(--error-500)' }}>⚠️ Printer Status: {printerStatus.message}</p>
           ) : (

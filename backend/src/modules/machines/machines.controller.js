@@ -12,8 +12,12 @@ const getMachines = async (req, res, next) => {
 
 const createMachine = async (req, res, next) => {
   try {
-    const machine = await machinesService.createMachine(req.body);
-    res.json({ success: true, machine });
+    const result = await machinesService.createMachine(req.body);
+    res.json({
+      success: true,
+      machine: result.machine,
+      ...(result.adminCredentials ? { adminCredentials: result.adminCredentials } : {})
+    });
   } catch (error) {
     next(error);
   }

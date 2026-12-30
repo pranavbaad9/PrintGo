@@ -2,6 +2,7 @@ const prisma = require('../../utils/prisma');
 const bcrypt = require('bcrypt');
 const crypto = require('crypto');
 const AppError = require('../../utils/AppError');
+const { assertUniqueMachineAdminCredentials } = require('../../utils/credentialPolicy');
 
 const getCompanies = async () => {
   const companies = await prisma.company.findMany({
@@ -33,14 +34,12 @@ const createCompany = async (data) => {
     throw new AppError('Company with this email already exists', 400);
   }
 
-  const existingUser = await prisma.user.findFirst({
-    where: { email: { equals: contactEmail, mode: 'insensitive' } }
-  });
-  if (existingUser) {
-    throw new AppError('User account with this email already exists', 400);
-  }
-
   const initialPassword = data.password ? data.password.trim() : crypto.randomBytes(8).toString('hex');
+  await assertUniqueMachineAdminCredentials(prisma, {
+    email: contactEmail,
+    password: initialPassword,
+  });
+
   const hashedPassword = await bcrypt.hash(initialPassword, 12);
 
   const company = await prisma.company.create({
@@ -96,6 +95,11 @@ const resetCompanyAdminPassword = async (companyId, newPassword) => {
   }
 
   const plainPassword = newPassword ? newPassword.trim() : crypto.randomBytes(8).toString('hex');
+  await assertUniqueMachineAdminCredentials(prisma, {
+    password: plainPassword,
+    excludeUserId: adminUser.id,
+  });
+
   const hashedPassword = await bcrypt.hash(plainPassword, 12);
 
   await prisma.user.update({

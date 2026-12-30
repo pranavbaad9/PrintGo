@@ -31,12 +31,14 @@ export default function Machines() {
   const [showAdd, setShowAdd] = useState(false);
   const [name, setName] = useState('');
   const [location, setLocation] = useState('');
-  const [companyId, setCompanyId] = useState('');
+  const [companyId, setCompanyId] = useState('__NEW__');
+  const [adminEmail, setAdminEmail] = useState('');
+  const [adminPassword, setAdminPassword] = useState('');
   const [status, setStatus] = useState('ACTIVE');
   const [submitting, setSubmitting] = useState(false);
   const [formError, setFormError] = useState('');
   const [actionError, setActionError] = useState('');
-  const [createdMachine, setCreatedMachine] = useState(null);
+  const [createdResult, setCreatedResult] = useState(null);
   const [copiedId, setCopiedId] = useState('');
 
   const fetchData = useCallback(async () => {
@@ -77,14 +79,25 @@ export default function Machines() {
         name: name.trim(),
         location: location.trim(),
         status,
-        companyId: companyId || null,
       };
+      if (companyId === '__NEW__') {
+        payload.adminEmail = adminEmail.trim().toLowerCase();
+        if (adminPassword.trim()) payload.adminPassword = adminPassword.trim();
+      } else {
+        payload.companyId = companyId || null;
+      }
+
       const res = await api.post('/machines', payload);
-      setCreatedMachine(res.data.machine);
+      setCreatedResult({
+        machine: res.data.machine,
+        adminCredentials: res.data.adminCredentials || null,
+      });
       setShowAdd(false);
       setName('');
       setLocation('');
-      setCompanyId('');
+      setCompanyId('__NEW__');
+      setAdminEmail('');
+      setAdminPassword('');
       setStatus('ACTIVE');
       await fetchData();
     } catch (err) {
@@ -137,7 +150,9 @@ export default function Machines() {
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '28px', gap: '12px', flexWrap: 'wrap' }}>
         <div>
           <h1>Machines</h1>
-          <p className="subtitle" style={{ marginBottom: 0 }}>Provision kiosks, copy Raspberry Pi secret keys, and assign them to buyers.</p>
+          <p className="subtitle" style={{ marginBottom: 0 }}>
+            Provision kiosks with unique per-machine admin logins and copy Raspberry Pi secret keys.
+          </p>
         </div>
         <button
           type="button"
@@ -235,13 +250,13 @@ export default function Machines() {
 
       {showAdd && (
         <div style={modalBackdropStyle}>
-          <div className="glass-panel" style={{ width: '100%', maxWidth: '460px', padding: '24px', position: 'relative' }}>
+          <div className="glass-panel" style={{ width: '100%', maxWidth: '480px', padding: '24px', position: 'relative' }}>
             <button type="button" onClick={() => setShowAdd(false)} style={{ position: 'absolute', top: '16px', right: '16px', background: 'transparent', border: 'none', color: 'var(--text-secondary)', cursor: 'pointer' }}>
               <X size={20} />
             </button>
             <h2 style={{ marginBottom: '6px' }}>Provision New Kiosk</h2>
             <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginBottom: '20px' }}>
-              Generates a unique <code>MACHINE_KEY</code> for the Raspberry Pi agent.
+              Generates a unique <code>MACHINE_KEY</code> and optionally creates a dedicated Machine Admin login.
             </p>
             {formError && (
               <div style={{ background: 'rgba(239, 68, 68, 0.12)', color: '#f87171', padding: '10px 12px', borderRadius: '8px', marginBottom: '14px', fontSize: '0.85rem' }}>
@@ -258,14 +273,30 @@ export default function Machines() {
                 <input required value={location} onChange={e => setLocation(e.target.value)} placeholder="e.g. Main Building Ground Floor" style={inputStyle} />
               </div>
               <div>
-                <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>Assign to Company / Buyer</label>
+                <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>Machine Admin Assignment</label>
                 <select value={companyId} onChange={e => setCompanyId(e.target.value)} style={inputStyle}>
+                  <option value="__NEW__">Create new dedicated Machine Admin</option>
                   <option value="">Unassigned (assign later)</option>
                   {companies.map(c => (
-                    <option key={c.id} value={c.id}>{c.name} ({c.contactEmail})</option>
+                    <option key={c.id} value={c.id}>Existing: {c.name} ({c.contactEmail})</option>
                   ))}
                 </select>
               </div>
+              {companyId === '__NEW__' && (
+                <>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>Machine Admin Email * (unique per machine)</label>
+                    <input required type="email" value={adminEmail} onChange={e => setAdminEmail(e.target.value)} placeholder="kiosk1-admin@example.com" style={inputStyle} />
+                  </div>
+                  <div>
+                    <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>Machine Admin Password (optional — leave blank to auto-generate)</label>
+                    <input type="text" minLength={6} value={adminPassword} onChange={e => setAdminPassword(e.target.value)} placeholder="Unique password (min 6 chars)" style={inputStyle} />
+                    <p style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: '4px' }}>
+                      Cannot match Super Admin email/password or any other machine admin&apos;s credentials.
+                    </p>
+                  </div>
+                </>
+              )}
               <div>
                 <label style={{ display: 'block', fontSize: '0.8rem', color: 'var(--text-secondary)', marginBottom: '6px' }}>Initial Status</label>
                 <select value={status} onChange={e => setStatus(e.target.value)} style={inputStyle}>
@@ -286,22 +317,38 @@ export default function Machines() {
         </div>
       )}
 
-      {createdMachine && (
+      {createdResult && (
         <div style={modalBackdropStyle}>
-          <div className="glass-panel" style={{ width: '100%', maxWidth: '480px', padding: '24px' }}>
+          <div className="glass-panel" style={{ width: '100%', maxWidth: '500px', padding: '24px' }}>
             <h2 style={{ marginBottom: '6px' }}>Kiosk Provisioned</h2>
             <p style={{ color: 'var(--text-secondary)', fontSize: '0.85rem', marginBottom: '16px' }}>
-              Copy this <code>MACHINE_KEY</code> into <code>printer-agent/.env</code> on <strong>{createdMachine.name}</strong>.
+              Copy these details now for <strong>{createdResult.machine.name}</strong>. Passwords are shown only once.
             </p>
-            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', background: 'rgba(0,0,0,0.28)', border: '1px solid var(--border)', borderRadius: '8px', padding: '12px', marginBottom: '18px' }}>
-              <span style={{ fontFamily: 'monospace', fontSize: '0.82rem', wordBreak: 'break-all', color: 'var(--accent)' }}>
-                {createdMachine.machineKey}
-              </span>
-              <button type="button" onClick={() => copyKey('created', createdMachine.machineKey)} style={{ background: 'rgba(255,255,255,0.08)', border: 'none', color: 'white', borderRadius: '6px', padding: '6px 8px', cursor: 'pointer', flexShrink: 0 }}>
-                {copiedId === 'created' ? <Check size={14} color="#4ade80" /> : <Copy size={14} />}
-              </button>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: '10px', marginBottom: '18px' }}>
+              {[
+                ['Raspberry Pi MACHINE_KEY', createdResult.machine.machineKey, 'created_key'],
+                ...(createdResult.adminCredentials
+                  ? [
+                      ['Machine Admin Login URL', 'https://app.print-go.co.in/admin', 'created_url'],
+                      ['Machine Admin Email', createdResult.adminCredentials.email, 'created_email'],
+                      ['Machine Admin Password', createdResult.adminCredentials.password, 'created_pass'],
+                    ]
+                  : []),
+              ].map(([label, val, id]) => (
+                <div key={id} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: '10px', background: 'rgba(0,0,0,0.28)', border: '1px solid var(--border)', borderRadius: '8px', padding: '10px 12px' }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>{label}</div>
+                    <div style={{ fontFamily: 'monospace', fontSize: '0.82rem', wordBreak: 'break-all', color: id === 'created_key' ? 'var(--accent)' : 'white' }}>
+                      {val}
+                    </div>
+                  </div>
+                  <button type="button" onClick={() => copyKey(id, val)} style={{ background: 'rgba(255,255,255,0.08)', border: 'none', color: 'white', borderRadius: '6px', padding: '6px 8px', cursor: 'pointer', flexShrink: 0 }}>
+                    {copiedId === id ? <Check size={14} color="#4ade80" /> : <Copy size={14} />}
+                  </button>
+                </div>
+              ))}
             </div>
-            <button type="button" onClick={() => setCreatedMachine(null)} style={{ width: '100%', background: 'var(--accent)', color: 'white', border: 'none', padding: '10px', borderRadius: '8px', cursor: 'pointer', fontWeight: 600 }}>
+            <button type="button" onClick={() => setCreatedResult(null)} style={{ width: '100%', background: 'var(--accent)', color: 'white', border: 'none', padding: '10px', borderRadius: '8px', cursor: 'pointer', fontWeight: 600 }}>
               Done
             </button>
           </div>

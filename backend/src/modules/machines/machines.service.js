@@ -1,6 +1,8 @@
 const prisma = require('../../utils/prisma');
+const bcrypt = require('bcrypt');
 const crypto = require('crypto');
 const AppError = require('../../utils/AppError');
+const { assertUniqueMachineAdminCredentials } = require('../../utils/credentialPolicy');
 
 const getMachines = async (user) => {
   const where = {};
@@ -29,23 +31,85 @@ const getMachineById = async (id, user) => {
 };
 
 const createMachine = async (data) => {
-  const { name, location, companyId, status } = data;
+  const { name, location, companyId, status, adminEmail, adminPassword, adminName } = data;
+  const trimmedName = name.trim();
+  const trimmedLocation = location.trim();
+  const machineKey = crypto.randomBytes(32).toString('hex');
+
+  if (adminEmail && !companyId) {
+    const normalizedEmail = adminEmail.trim().toLowerCase();
+    const plainPassword = adminPassword ? adminPassword.trim() : crypto.randomBytes(8).toString('hex');
+
+    await assertUniqueMachineAdminCredentials(prisma, {
+      email: normalizedEmail,
+      password: plainPassword,
+    });
+
+    const existingCompany = await prisma.company.findFirst({
+      where: { contactEmail: { equals: normalizedEmail, mode: 'insensitive' } }
+    });
+    if (existingCompany) {
+      throw new AppError('Company with this email already exists', 400);
+    }
+
+    const hashedPassword = await bcrypt.hash(plainPassword, 12);
+    const companyDisplayName = (adminName || trimmedName).trim();
+
+    const machine = await prisma.$transaction(async (tx) => {
+      const company = await tx.company.create({
+        data: {
+          name: companyDisplayName,
+          contactEmail: normalizedEmail,
+          users: {
+            create: {
+              name: `${companyDisplayName} Admin`,
+              email: normalizedEmail,
+              password: hashedPassword,
+              role: 'FRANCHISEE',
+            }
+          }
+        }
+      });
+
+      return tx.machine.create({
+        data: {
+          name: trimmedName,
+          location: trimmedLocation,
+          machineKey,
+          companyId: company.id,
+          status: status || 'ACTIVE',
+        },
+        include: { company: true }
+      });
+    });
+
+    return {
+      machine,
+      adminCredentials: {
+        email: normalizedEmail,
+        password: plainPassword,
+        companyName: companyDisplayName,
+      },
+    };
+  }
+
   if (companyId) {
     const company = await prisma.company.findUnique({ where: { id: companyId } });
     if (!company) throw new AppError('Assigned company not found', 404);
   }
-  const machineKey = crypto.randomBytes(32).toString('hex');
 
-  return await prisma.machine.create({
+  const machine = await prisma.machine.create({
     data: {
-      name: name.trim(),
-      location: location.trim(),
+      name: trimmedName,
+      location: trimmedLocation,
       machineKey,
       companyId: companyId || null,
       status: status || 'ACTIVE'
     },
     include: { company: true }
   });
+
+  return { machine, adminCredentials: null };
 };
 
 const updateMachine = async (id, updates, io, user) => {
