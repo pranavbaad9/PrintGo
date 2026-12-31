@@ -1,0 +1,10 @@
+User-agent: *
+Allow: /
+Allow: /contact
+Allow: /terms
+Allow: /refunds
+Disallow: /admin
+Disallow: /m/
+Disallow: /api/
+
+Sitemap: https://app.print-go.co.in/sitemap.xml

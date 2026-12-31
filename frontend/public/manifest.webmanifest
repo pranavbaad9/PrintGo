@@ -1,0 +1,21 @@
+{
+  "name": "PrintGo — Self-Service Printing Kiosk",
+  "short_name": "PrintGo",
+  "description": "Scan, upload documents from your phone, pay via UPI, and print instantly.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f8fafc",
+  "theme_color": "#6366f1",
+  "icons": [
+    {
+      "src": "/apple-touch-icon.png",
+      "sizes": "180x180",
+      "type": "image/png"
+    },
+    {
+      "src": "/favicon.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
+  ]
+}

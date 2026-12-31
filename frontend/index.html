@@ -4,15 +4,64 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/png" href="/favicon.png?v=2" />
     <link rel="apple-touch-icon" href="/apple-touch-icon.png?v=2" />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="canonical" href="https://app.print-go.co.in/" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <meta name="description" content="PrintGo — Scan, Upload, Print. India's smartest self-service printing kiosk. Upload documents from your phone and print instantly." />
+    <meta name="description" content="PrintGo — Scan, Upload, Print. India's smartest self-service printing kiosk. Scan the QR code, upload PDFs from your phone, pay via UPI, and print instantly with automatic file deletion." />
+    <meta name="keywords" content="PrintGo, self service printing kiosk India, QR printing kiosk, campus printing kiosk, instant PDF print UPI, automated print vending machine, smart printing kiosk" />
+    <meta name="robots" content="index, follow" />
     <meta name="theme-color" content="#6366f1" />
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="PrintGo" />
+    <meta property="og:locale" content="en_IN" />
+    <meta property="og:url" content="https://app.print-go.co.in/" />
+    <meta property="og:title" content="PrintGo — Smart Self-Service Printing Kiosk | Scan, Upload, Print" />
+    <meta property="og:description" content="India's smartest self-service printing kiosk. Scan the QR code, upload documents from your phone, pay via UPI, and collect your prints instantly." />
+    <meta property="og:image" content="https://app.print-go.co.in/og-image.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="PrintGo — Scan, Upload & Print Instantly" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="PrintGo — Smart Self-Service Printing Kiosk" />
+    <meta name="twitter:description" content="Scan the QR code, upload documents from your phone, pay via UPI, and print instantly with zero app download." />
+    <meta name="twitter:image" content="https://app.print-go.co.in/og-image.png" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
-    <title>PrintGo — Scan, Upload, Print</title>
+    <title>PrintGo — Smart Self-Service Printing Kiosk | Scan, Upload, Print</title>
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@graph": [
+          {
+            "@type": "Organization",
+            "name": "PrintGo",
+            "url": "https://app.print-go.co.in/",
+            "logo": "https://app.print-go.co.in/apple-touch-icon.png",
+            "email": "pranavbaad9@gmail.com",
+            "sameAs": ["https://shop.print-go.co.in"]
+          },
+          {
+            "@type": "WebApplication",
+            "name": "PrintGo Self-Service Printing Kiosk",
+            "url": "https://app.print-go.co.in/",
+            "applicationCategory": "UtilitiesApplication",
+            "operatingSystem": "Web",
+            "image": "https://app.print-go.co.in/og-image.png",
+            "description": "Self-service QR printing kiosk in India. Upload PDFs from your phone, pay via UPI, and collect instant prints with private auto-deletion.",
+            "areaServed": "IN"
+          }
+        ]
+      }
+    </script>
   </head>
   <body>
+    <noscript>
+      <div style="padding:2rem;font-family:sans-serif;text-align:center">
+        <h1>PrintGo — Smart Self-Service Printing Kiosk</h1>
+        <p>Scan, upload documents from your phone, pay via UPI, and print instantly. Please enable JavaScript to use the PrintGo kiosk web app.</p>
+      </div>
+    </noscript>
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>

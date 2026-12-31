@@ -1,4 +1,4 @@
-import React, { Suspense } from 'react';
+import React, { Suspense, useEffect } from 'react';
 import { BrowserRouter as Router, Routes, Route, Link, useLocation } from 'react-router-dom';
 import { Loader } from 'lucide-react';
 
@@ -46,11 +46,82 @@ const LoadingFallback = () => (
   </div>
 );
 
+const ROUTE_SEO = {
+  '/': {
+    title: 'PrintGo — Smart Self-Service Printing Kiosk | Scan, Upload, Print',
+    description:
+      "PrintGo — Scan, Upload, Print. India's smartest self-service printing kiosk. Scan the QR code, upload PDFs from your phone, pay via UPI, and print instantly.",
+    canonical: 'https://app.print-go.co.in/',
+    robots: 'index, follow',
+  },
+  '/kiosk': {
+    title: 'PrintGo — Smart Self-Service Printing Kiosk | Scan, Upload, Print',
+    description:
+      "PrintGo — Scan, Upload, Print. India's smartest self-service printing kiosk. Scan the QR code, upload PDFs from your phone, pay via UPI, and print instantly.",
+    canonical: 'https://app.print-go.co.in/',
+    robots: 'index, follow',
+  },
+  '/contact': {
+    title: 'Contact Us | PrintGo Kiosk',
+    description: 'Contact PrintGo support for kiosk assistance, machine inquiries, or print job help.',
+    canonical: 'https://app.print-go.co.in/contact',
+    robots: 'index, follow',
+  },
+  '/terms': {
+    title: 'Terms & Conditions | PrintGo Kiosk',
+    description: 'Terms and conditions for using PrintGo self-service printing kiosks.',
+    canonical: 'https://app.print-go.co.in/terms',
+    robots: 'index, follow',
+  },
+  '/refunds': {
+    title: 'Refunds & Cancellations | PrintGo Kiosk',
+    description: 'Refund and cancellation policy for failed or incomplete PrintGo kiosk print jobs.',
+    canonical: 'https://app.print-go.co.in/refunds',
+    robots: 'index, follow',
+  },
+};
+
+function setMetaTag(selector, attrName, attrValue, content) {
+  let el = document.querySelector(selector);
+  if (!el) {
+    el = document.createElement('meta');
+    el.setAttribute(attrName, attrValue);
+    document.head.appendChild(el);
+  }
+  el.setAttribute('content', content);
+}
+
 const AppLayout = ({ children }) => {
   const location = useLocation();
   const isAdmin = location.pathname.startsWith('/admin');
   const isMobile = location.pathname.startsWith('/m/');
   const isKiosk = location.pathname === '/' || location.pathname === '/kiosk';
+
+  useEffect(() => {
+    const path = location.pathname;
+    if (path.startsWith('/admin')) {
+      document.title = 'Machine Admin Portal | PrintGo';
+      setMetaTag('meta[name="robots"]', 'name', 'robots', 'noindex, nofollow');
+      return;
+    }
+    if (path.startsWith('/m/')) {
+      document.title = 'Upload & Print | PrintGo Kiosk';
+      setMetaTag('meta[name="robots"]', 'name', 'robots', 'noindex, nofollow');
+      return;
+    }
+
+    const seo = ROUTE_SEO[path] || ROUTE_SEO['/'];
+    document.title = seo.title;
+    setMetaTag('meta[name="description"]', 'name', 'description', seo.description);
+    setMetaTag('meta[name="robots"]', 'name', 'robots', seo.robots);
+    let canonical = document.querySelector('link[rel="canonical"]');
+    if (!canonical) {
+      canonical = document.createElement('link');
+      canonical.setAttribute('rel', 'canonical');
+      document.head.appendChild(canonical);
+    }
+    canonical.setAttribute('href', seo.canonical);
+  }, [location.pathname]);
 
   return (
     <div
