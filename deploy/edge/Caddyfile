@@ -2,8 +2,22 @@
   email {$TLS_EMAIL}
 }
 
-{$ROOT_DOMAIN}, www.{$ROOT_DOMAIN} {
-  redir https://{$APP_DOMAIN}{uri} 308
+www.{$ROOT_DOMAIN} {
+  redir https://{$ROOT_DOMAIN}{uri} 308
+}
+
+{$ROOT_DOMAIN} {
+  encode zstd gzip
+
+  header {
+    Strict-Transport-Security "max-age=31536000; includeSubDomains; preload"
+    X-Content-Type-Options "nosniff"
+    Referrer-Policy "strict-origin-when-cross-origin"
+  }
+
+  root * /srv/printgo-site
+  try_files {path} {path}.html /index.html
+  file_server
 }
 
 {$APP_DOMAIN} {

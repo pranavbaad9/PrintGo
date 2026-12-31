@@ -16,6 +16,7 @@ services:
       SHOP_DOMAIN: ${SHOP_DOMAIN:?Set SHOP_DOMAIN}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./site:/srv/printgo-site:ro
       - edge_caddy_data:/data
       - edge_caddy_config:/config
     networks:

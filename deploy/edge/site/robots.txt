@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://print-go.co.in/sitemap.xml
