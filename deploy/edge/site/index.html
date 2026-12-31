@@ -170,7 +170,8 @@
       border-top: 1px solid var(--line); background: #fff;
     }
     .mobile-drawer.open { display: flex; }
-    .mobile-drawer a { padding: 8px 4px; font-size: 15px; font-weight: 600; color: var(--slate); }
+    .mobile-drawer a:not(.btn) { padding: 8px 4px; font-size: 15px; font-weight: 600; color: var(--slate); }
+    .mobile-drawer a.btn-primary { color: #fff; padding: 12px 18px; text-align: center; }
 
     /* Hero */
     .hero {
@@ -226,7 +227,8 @@
       max-width: 560px;
       line-height: 1.65;
     }
-    .hero-cta { display: flex; flex-wrap: wrap; gap: 12px; margin-top: 30px; }
+    .hero-cta { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 30px; }
+    .hero-cta .btn-lg { padding: 12px 19px; font-size: 14px; }
     .hero-trust {
       margin-top: 28px; display: flex; flex-wrap: wrap; gap: 18px;
       font-size: 13px; color: #94a3b8; font-weight: 500;
@@ -257,7 +259,7 @@
     .preview-panel.active { display: block; animation: fadeIn 0.25s ease; }
     @keyframes fadeIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
     .mock-head { display: flex; align-items: center; justify-content: space-between; padding-bottom: 13px; border-bottom: 1px solid var(--line); }
-    .mock-badge { font-size: 11px; font-weight: 800; padding: 4px 10px; border-radius: 999px; letter-spacing: 0.03em; }
+    .mock-badge { font-size: 11px; font-weight: 800; padding: 4px 10px; border-radius: 999px; letter-spacing: 0.03em; white-space: nowrap; flex-shrink: 0; }
     .b-green { background: #dcfce7; color: #047857; }
     .b-purple { background: #ede9fe; color: #5b21b6; }
     .b-blue { background: #dbeafe; color: #1d4ed8; }
@@ -272,9 +274,9 @@
     .mock-bar {
       margin-top: 14px; padding: 11px 14px; border-radius: 11px;
       background: var(--ink); color: #fff; font-size: 12.5px; font-weight: 600;
-      display: flex; align-items: center; justify-content: space-between;
+      display: flex; align-items: center; justify-content: space-between; gap: 10px;
     }
-    .mock-bar span.ok { color: #34d399; font-weight: 800; }
+    .mock-bar span.ok { color: #34d399; font-weight: 800; white-space: nowrap; flex-shrink: 0; }
     .mock-steps { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
     .mock-step {
       text-align: center; padding: 12px 8px; border-radius: 11px;
@@ -387,8 +389,8 @@
     }
     .roi-card h3 { font-size: 21px; font-weight: 800; margin-bottom: 6px; }
     .roi-card p.sub { font-size: 14px; color: var(--slate); margin-bottom: 24px; }
-    .slider-label { display: flex; justify-content: space-between; font-size: 14px; font-weight: 700; margin-bottom: 10px; }
-    .slider-label span.val { color: var(--brand); font-size: 16px; }
+    .slider-label { display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 14px; font-weight: 700; margin-bottom: 10px; }
+    .slider-label span.val { color: var(--brand); font-size: 15px; white-space: nowrap; flex-shrink: 0; }
     input[type="range"] {
       width: 100%; accent-color: var(--brand); height: 7px; cursor: pointer;
     }
@@ -489,8 +491,20 @@
       section.block { padding: 56px 0; }
       .stats-grid, .trust-grid, .roi-results, .foot-grid { grid-template-columns: 1fr; }
       .nav-actions .btn-primary { display: none; }
-      .compare-wrap { overflow-x: auto; }
-      .compare-table { min-width: 580px; }
+      .compare-wrap { background: transparent; border: none; box-shadow: none; overflow: visible; }
+      .compare-table, .compare-table tbody { display: block; width: 100%; }
+      .compare-table thead { display: none; }
+      .compare-table tr {
+        display: block; background: #fff; border: 1px solid var(--line);
+        border-radius: 14px; padding: 14px 16px; margin-bottom: 12px;
+      }
+      .compare-table td {
+        display: block; border: none; padding: 4px 0; font-size: 13.5px;
+      }
+      .compare-table td:first-child { font-size: 14.5px; margin-bottom: 4px; color: var(--ink); }
+      .compare-table td.bad::before { content: "WhatsApp / USB: "; font-weight: 700; }
+      .compare-table td.good { background: transparent; padding-top: 6px; }
+      .compare-table td.good::before { content: "PrintGo: "; font-weight: 800; color: var(--brand-dark); }
       .cta-banner { padding: 40px 22px; }
       .mock-steps { grid-template-columns: 1fr; }
     }
@@ -882,7 +896,7 @@
           <div class="trust-card">
             <div class="t-ico">🖥</div>
             <h4>Single-File Agent</h4>
-            <p>Self-contained Windows Desktop Agent `.exe` — zero extra runtime needed, instant printer sync.</p>
+            <p>Self-contained Windows Desktop Agent <strong>.exe</strong> — zero extra runtime needed, instant printer sync.</p>
           </div>
         </div>
       </div>
