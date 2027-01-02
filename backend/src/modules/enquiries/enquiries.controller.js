@@ -47,6 +47,53 @@ function csvCell(value) {
   return str;
 }
 
+function safeSheetText(value) {
+  const str = String(value ?? '').replace(/\r?\n/g, ' ').trim();
+  return /^[=+\-@\t\r]/.test(str) ? `'${str}` : str;
+}
+
+async function syncEnquiryToGoogleSheet(record) {
+  const webhookUrl = String(process.env.GOOGLE_SHEETS_WEBHOOK_URL || '').trim();
+  if (!webhookUrl) return;
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  try {
+    const payload = {
+      secret: String(process.env.GOOGLE_SHEETS_WEBHOOK_SECRET || ''),
+      submittedAt: new Date(record.createdAt).toLocaleString('en-IN', {
+        timeZone: 'Asia/Kolkata',
+      }),
+      name: safeSheetText(record.name),
+      whatsapp: record.whatsapp,
+      city: safeSheetText(record.city),
+      interest: INTEREST_LABELS[record.interest] || record.interest,
+      locationType: LOCATION_LABELS[record.locationType] || record.locationType,
+      status: record.status || 'NEW',
+      notes: safeSheetText(record.notes || ''),
+      source: record.source || 'instagram',
+      whatsappLink: buildWaLink(record.name, record.whatsapp, record.interest),
+      leadId: record.id,
+    };
+
+    const resp = await fetch(webhookUrl, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      redirect: 'follow',
+      signal: controller.signal,
+      body: JSON.stringify(payload),
+    });
+
+    if (!resp.ok) {
+      logger.warn(`Google Sheets webhook responded with HTTP ${resp.status} for lead ${record.id}`);
+    }
+  } catch (err) {
+    logger.warn(`Google Sheets webhook sync failed for lead ${record.id}: ${err.message}`);
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 exports.createEnquiry = async (req, res, next) => {
   try {
     const body = req.body || {};
@@ -111,14 +158,16 @@ exports.createEnquiry = async (req, res, next) => {
         source,
         ipAddress: (req.ip || '').slice(0, 64) || null,
       },
-      select: { id: true, name: true },
     });
 
     logger.info(`New lead enquiry captured: ${created.id} (${interest} · ${city})`);
 
+    // Non-blocking real-time sync to Google Sheets (if configured)
+    syncEnquiryToGoogleSheet(created).catch(() => {});
+
     return res.status(201).json({
       success: true,
-      data: created,
+      data: { id: created.id, name: created.name },
     });
   } catch (err) {
     next(err);
