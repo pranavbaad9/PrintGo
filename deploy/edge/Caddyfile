@@ -15,9 +15,16 @@ www.{$ROOT_DOMAIN} {
     Referrer-Policy "strict-origin-when-cross-origin"
   }
 
-  root * /srv/printgo-site
-  try_files {path} {path}.html /index.html
-  file_server
+  @enquiries path /api/enquiries
+  handle @enquiries {
+    reverse_proxy kiosk-backend:5000
+  }
+
+  handle {
+    root * /srv/printgo-site
+    try_files {path} {path}.html /index.html
+    file_server
+  }
 }
 
 {$APP_DOMAIN} {

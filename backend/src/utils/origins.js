@@ -21,6 +21,8 @@ const getAllowedOrigins = () => {
     process.env.FRONTEND_URL || '',
     process.env.SUPERADMIN_URL || '',
     process.env.PUBLIC_APP_URL || '',
+    process.env.ROOT_URL || '',
+    'https://print-go.co.in',
   ]
     .join(',')
     .split(',')

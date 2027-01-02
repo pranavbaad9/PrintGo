@@ -82,7 +82,7 @@ setupSockets(io);
 app.use(helmet());
 app.use(cors({
   origin: isOriginAllowed,
-  methods: ["GET", "POST", "PUT", "DELETE"],
+  methods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
   credentials: true
 }));
 
@@ -200,6 +200,7 @@ const machinesRoutes = require('./modules/machines/machines.routes');
 const companiesRoutes = require('./modules/companies/companies.routes');
 const paymentsRoutes = require('./modules/payments/payments.routes');
 const subscriptionsRoutes = require('./modules/subscriptions/subscriptions.routes');
+const enquiriesRoutes = require('./modules/enquiries/enquiries.routes');
 
 app.use('/api/auth', authRoutes);
 app.use('/api/admin', adminRoutes);
@@ -209,6 +210,7 @@ app.use('/api/machines', machinesRoutes);
 app.use('/api/companies', companiesRoutes);
 app.use('/api/payments', paymentsRoutes);
 app.use('/api/subscriptions', subscriptionsRoutes);
+app.use('/api/enquiries', enquiriesRoutes);
 
 // Error Handling
 if (process.env.SENTRY_DSN) {

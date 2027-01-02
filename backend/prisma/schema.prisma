@@ -336,3 +336,27 @@ model AuditLog {
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 }
+
+// ==============================================
+// 8. MARKETING LEAD ENQUIRIES
+// ==============================================
+
+model LeadEnquiry {
+  id           String   @id @default(uuid())
+  name         String
+  whatsapp     String
+  city         String
+  interest     String   // KIOSK, SHOP_SOFTWARE, BOTH
+  locationType String   // COLLEGE_HOSTEL, COURT_BANK, PRINT_SHOP, OTHER
+  notes        String?
+  source       String   @default("instagram")
+  status       String   @default("NEW") // NEW, CONTACTED, DEMO_DONE, CONVERTED, CLOSED
+  adminNote    String?
+  ipAddress    String?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@index([status])
+  @@index([createdAt])
+  @@index([whatsapp])
+}
